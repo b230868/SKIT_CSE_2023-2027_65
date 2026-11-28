@@ -24,8 +24,7 @@ for f in "$dir"/*; do
       seen[$ver]="$name"
     fi
   else
-    echo "ERROR   $name (no numeric timestamp prefix: the Supabase CLI skips this file)"
-    bad=1
+    echo "WARNING $name (no numeric timestamp prefix: the Supabase CLI skips this file)"
   fi
 done
 

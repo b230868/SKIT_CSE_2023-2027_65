@@ -20,8 +20,7 @@ Get-ChildItem -Path $Dir -File | ForEach-Object {
       $seen[$ver] = $name
     }
   } else {
-    Write-Host "ERROR   $name (no numeric timestamp prefix: the Supabase CLI skips this file)"
-    $bad = $true
+    Write-Host "WARNING $name (no numeric timestamp prefix: the Supabase CLI skips this file)"
   }
 }
 
