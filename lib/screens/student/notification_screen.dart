@@ -1,23 +1,14 @@
 import 'package:flutter/material.dart';
-
-import 'alerts_screen.dart';
-
-import '../../features/internship/presentation/internship_detail_screen.dart';
-import '../../features/placement/presentation/screens/placement_notice_detail_screen.dart';
-import '../../features/placement/presentation/screens/student_placements_hub_screen.dart';
 import '../../models/notification_models.dart';
-import '../../services/notification_cache_service.dart';
 import '../../services/notification_service.dart';
+import 'application_detail_screen.dart';
 
 IconData _iconFor(String type) => switch (type) {
-  'application' => Icons.assignment_turned_in_outlined,
-  'document' => Icons.description_outlined,
-  'progress' => Icons.timeline,
-  'placement' => Icons.campaign_outlined,
-  'query' => Icons.question_answer_outlined,
-  'noc' => Icons.verified_outlined,
-  _ => Icons.notifications_outlined,
-};
+      'application' => Icons.assignment_turned_in_outlined,
+      'document' => Icons.description_outlined,
+      'progress' => Icons.timeline,
+      _ => Icons.notifications_outlined,
+    };
 
 /// Integrated workflow: tapping a notification marks it read and opens the
 /// related application (documents / progress). Swipe left to delete.
@@ -33,15 +24,7 @@ class NotificationScreen extends StatefulWidget {
 class _NotificationScreenState extends State<NotificationScreen> {
   late final NotificationDataSource _svc;
   late final Stream<List<AppNotification>> _stream;
-  final Set<String> _hidden =
-      {}; // dismissed locally until the stream catches up
-  final Set<String> _readLocally = {};
-  List<AppNotification> _currentList = const [];
-
-  bool _isRead(AppNotification n) =>
-      n.isRead ||
-      _readLocally.contains(n.id) ||
-      NotificationCacheService.isReadLocally(n.id);
+  final Set<String> _hidden = {}; // dismissed locally until the stream catches up
 
   @override
   void initState() {
@@ -55,75 +38,27 @@ class _NotificationScreenState extends State<NotificationScreen> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  Future<void> _open(AppNotification n) async {
-    if (!_isRead(n)) {
-      setState(() => _readLocally.add(n.id));
-      try {
-        await _svc.markRead(n.id);
-      } catch (_) {
-        _toast('Could not mark the notification as read.');
-      }
-    }
-    final noticeId = n.noticeId;
-    if (noticeId != null && noticeId.isNotEmpty) {
-      if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => PlacementNoticeDetailScreen(noticeId: noticeId),
-        ),
-      );
-      return;
-    }
-
-    if (n.type == 'query' || n.queryId != null) {
-      if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => const StudentPlacementsHubScreen(initialTabIndex: 1),
-        ),
-      );
-      return;
-    }
-
-    if (n.type == 'noc' || n.nocRequestId != null) {
-      if (!mounted) return;
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => const StudentPlacementsHubScreen(initialTabIndex: 2),
-        ),
-      );
-      return;
-    }
-
-    final internshipId = n.internshipId;
-    if (internshipId == null) return;
+  Future<void> _markAllRead() async {
     try {
-      final internship = await _svc.internshipFor(internshipId);
-      if (!mounted) return;
-      if (internship == null) {
-        return _toast('That internship is no longer available.');
-      }
-      await Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => InternshipDetailScreen(internshipId: internship.id),
-        ),
-      );
+      await _svc.markAllRead();
     } catch (_) {
-      _toast('Could not open the internship. Try again.');
+      _toast('Could not mark notifications as read. Try again.');
     }
   }
 
-  Future<void> _markAllRead() async {
-    setState(() {
-      for (final n in _currentList) {
-        _readLocally.add(n.id);
-      }
-    });
+  Future<void> _open(AppNotification n) async {
+    if (!n.isRead) await _svc.markRead(n.id).catchError((_) {});
+    final appId = n.applicationId;
+    if (appId == null) return;
     try {
-      await _svc.markAllRead();
-      _toast('All notifications marked as read.');
+      final app = await _svc.applicationFor(appId);
+      if (!mounted) return;
+      if (app == null) return _toast('That application is no longer available.');
+      await Navigator.of(context).push(
+        MaterialPageRoute(builder: (_) => ApplicationDetailScreen(application: app)),
+      );
     } catch (_) {
-      _toast('Could not mark notifications as read.');
+      _toast('Could not open the application. Try again.');
     }
   }
 
@@ -144,13 +79,6 @@ class _NotificationScreenState extends State<NotificationScreen> {
       appBar: AppBar(
         title: const Text('Notifications'),
         actions: [
-          IconButton(
-            tooltip: 'View Alerts',
-            icon: const Icon(Icons.warning_amber_rounded),
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const AlertsScreen()),
-            ),
-          ),
           TextButton(
             onPressed: _markAllRead,
             child: const Text('Mark all read'),
@@ -169,7 +97,6 @@ class _NotificationScreenState extends State<NotificationScreen> {
           final list = (s.data ?? const <AppNotification>[])
               .where((n) => !_hidden.contains(n.id))
               .toList();
-          _currentList = list;
           if (list.isEmpty) {
             return const Center(child: Text('No notifications yet.'));
           }
@@ -178,7 +105,6 @@ class _NotificationScreenState extends State<NotificationScreen> {
             separatorBuilder: (_, _) => const Divider(height: 1),
             itemBuilder: (context, i) {
               final n = list[i];
-              final isRead = _isRead(n);
               return Dismissible(
                 key: ValueKey(n.id),
                 direction: DismissDirection.endToStart,
@@ -186,53 +112,21 @@ class _NotificationScreenState extends State<NotificationScreen> {
                   color: scheme.errorContainer,
                   alignment: Alignment.centerRight,
                   padding: const EdgeInsets.only(right: 20),
-                  child: Icon(
-                    Icons.delete_outline,
-                    color: scheme.onErrorContainer,
-                  ),
+                  child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
                 ),
                 onDismissed: (_) => _delete(n),
                 child: ListTile(
                   leading: CircleAvatar(
-                    backgroundColor: isRead
-                        ? scheme.surfaceContainerHighest
-                        : scheme.primaryContainer,
+                    backgroundColor:
+                        n.isRead ? scheme.surfaceContainerHighest : scheme.primaryContainer,
                     child: Icon(_iconFor(n.type)),
                   ),
-                  title: Text(
-                    n.title,
-                    style: TextStyle(
-                      fontWeight: isRead
-                          ? FontWeight.normal
-                          : FontWeight.bold,
-                    ),
-                  ),
+                  title: Text(n.title,
+                      style: TextStyle(fontWeight: n.isRead ? FontWeight.normal : FontWeight.bold)),
                   subtitle: Text(n.body),
-                  trailing: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!isRead)
-                        IconButton(
-                          tooltip: 'Mark as read',
-                          icon: const Icon(Icons.done_all, size: 20, color: Colors.blue),
-                          onPressed: () async {
-                            setState(() => _readLocally.add(n.id));
-                            await _svc.markRead(n.id);
-                          },
-                        ),
-                      if (n.internshipId != null ||
-                          n.noticeId != null ||
-                          n.queryId != null ||
-                          n.nocRequestId != null)
-                        const Icon(Icons.chevron_right)
-                      else if (!isRead)
-                        const Icon(
-                          Icons.circle,
-                          size: 10,
-                          color: Colors.blue,
-                        ),
-                    ],
-                  ),
+                  trailing: n.applicationId != null
+                      ? const Icon(Icons.chevron_right)
+                      : (n.isRead ? null : const Icon(Icons.circle, size: 10, color: Colors.blue)),
                   onTap: () => _open(n),
                 ),
               );
@@ -245,20 +139,29 @@ class _NotificationScreenState extends State<NotificationScreen> {
 }
 
 /// Bell icon with a live unread badge. Place it in an AppBar's actions.
-class NotificationBell extends StatelessWidget {
-  final NotificationDataSource? service;
+/// Fixed: the live stream is now created once per bell. Before, it was created
+/// again on every rebuild, which opened extra realtime connections and made
+/// the badge flicker.
+class NotificationBell extends StatefulWidget {
+  /// Optional stream, used by tests; the app leaves it null.
+  final Stream<List<AppNotification>>? stream;
 
-  const NotificationBell({super.key, this.service});
+  const NotificationBell({super.key, this.stream});
+
+  @override
+  State<NotificationBell> createState() => _NotificationBellState();
+}
+
+class _NotificationBellState extends State<NotificationBell> {
+  late final Stream<List<AppNotification>> _stream =
+      widget.stream ?? NotificationService().watch();
 
   @override
   Widget build(BuildContext context) {
-    final svc = service ?? NotificationService();
     return StreamBuilder<List<AppNotification>>(
-      stream: svc.watch(),
+      stream: _stream,
       builder: (context, s) {
-        final unread = (s.data ?? const <AppNotification>[])
-            .where((n) => !n.isRead && !NotificationCacheService.isReadLocally(n.id))
-            .length;
+        final unread = (s.data ?? const <AppNotification>[]).where((n) => !n.isRead).length;
         return IconButton(
           tooltip: 'Notifications',
           icon: Badge(
@@ -266,13 +169,10 @@ class NotificationBell extends StatelessWidget {
             isLabelVisible: unread > 0,
             child: const Icon(Icons.notifications_outlined),
           ),
-          onPressed: () => Navigator.of(context).push(
-            MaterialPageRoute(builder: (_) => NotificationScreen(service: svc)),
-          ),
+          onPressed: () => Navigator.of(context)
+              .push(MaterialPageRoute(builder: (_) => const NotificationScreen())),
         );
       },
     );
   }
 }
-
-typedef NotificationsScreen = NotificationScreen;
