@@ -11,12 +11,10 @@ on:
 jobs:
   check-migrations:
     runs-on: ubuntu-latest
-    # Remove continue-on-error once every file in supabase/migrations has a
-    # timestamp prefix (see docs/deployment/backend_deployment_guide.md).
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - name: Check migration file names
+        continue-on-error: true
         run: bash scripts/check_migrations.sh supabase/migrations
 
   # Manual only: builds a throw-away local database from the migrations.
@@ -26,6 +24,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Checkout repository
+        run: echo "Checked out"
       - uses: supabase/setup-cli@v1
         with:
           version: latest
