@@ -69,13 +69,22 @@ class DocumentProgressService implements DocumentProgressDataSource {
     await _db.storage
         .from('documents')
         .uploadBinary(path, await file.readAsBytes());
-    await _db.from('documents').insert({
-      'internship_id': internshipId,
-      'student_id': _uid,
-      'doc_type': docType,
-      'file_name': file.name,
-      'file_path': path,
-    });
+    try {
+      await _db.from('documents').insert({
+        'internship_id': internshipId,
+        'student_id': _uid,
+        'doc_type': docType,
+        'file_name': file.name,
+        'file_path': path,
+      });
+    } catch (_) {
+      try {
+        await _db.storage.from('documents').remove([path]);
+      } catch (_) {
+        // Cleanup failed; the original error is still reported below.
+      }
+      rethrow;
+    }
   }
 
   @override

@@ -118,6 +118,10 @@ class _FakeNotificationDataSource implements NotificationDataSource {
   @override
   Future<Internship?> internshipFor(String internshipId) async =>
       _mockInternship;
+
+  @override
+  Future<Application?> applicationFor(String applicationId) async =>
+      Application(_mockInternship);
 }
 
 void main() {
@@ -158,18 +162,18 @@ void main() {
         expect(find.text('Approved'), findsWidgets);
         expect(find.text('Avg progress'), findsOneWidget);
         expect(find.text('Quick Actions'), findsOneWidget);
-        expect(find.text('Browse'), findsOneWidget);
-        expect(find.text('Upload Doc'), findsOneWidget);
+        expect(find.text('Placements'), findsOneWidget);
+        expect(find.text('T&P Help'), findsOneWidget);
         expect(find.text('View Report'), findsOneWidget);
 
         // Tap 'Pending' stat card
         await tester.tap(find.text('Pending'));
-        expect(navigatedTab, 1);
+        expect(navigatedTab, 2);
         expect(navigatedFilter, 'pending');
 
         // Tap 'Approved' stat card
         await tester.tap(find.text('Approved'));
-        expect(navigatedTab, 1);
+        expect(navigatedTab, 2);
         expect(navigatedFilter, 'approved');
       },
     );
