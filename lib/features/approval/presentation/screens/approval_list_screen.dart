@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/auth/auth_service.dart';
+import '../../../../core/widgets/app_search_bar.dart';
+import '../../../../core/widgets/empty_state_widget.dart';
+import '../../../../core/widgets/status_chip.dart';
 import '../../data/models/approval_request_model.dart';
 import '../../data/repositories/approval_repository.dart';
 import '../../data/services/approval_repository_provider.dart';
@@ -132,8 +135,6 @@ class _ApprovalListScreenState extends State<ApprovalListScreen> {
     ).then((_) => _loadRequests());
   }
 
-  String _statusLabel(ApprovalStatus status) => status.displayName;
-
   @override
   void dispose() {
     _searchController
@@ -202,15 +203,11 @@ class _ApprovalListScreenState extends State<ApprovalListScreen> {
                 children: [
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                    child: TextField(
+                    child: AppSearchBar(
                       controller: _searchController,
-                      decoration: const InputDecoration(
-                        labelText: 'Search approvals',
-                        hintText:
-                            'Student, roll number, internship or industry',
-                        prefixIcon: Icon(Icons.search),
-                        border: OutlineInputBorder(),
-                      ),
+                      hintText: 'Search by student, roll number, or company...',
+                      onChanged: (_) => _applyFilters(),
+                      onClear: () => _applyFilters(),
                     ),
                   ),
                   Padding(
@@ -223,7 +220,11 @@ class _ApprovalListScreenState extends State<ApprovalListScreen> {
                   Expanded(
                     child: _filteredRequests.isEmpty
                         ? const Center(
-                            child: Text('No approval requests found.'),
+                            child: EmptyStateWidget(
+                              title: 'No Approval Requests',
+                              message: 'No approval requests match the current search or status filter.',
+                              icon: Icons.fact_check_outlined,
+                            ),
                           )
                         : ListView.builder(
                             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -244,16 +245,15 @@ class _ApprovalListScreenState extends State<ApprovalListScreen> {
                                     '${request.industryName}',
                                   ),
                                   isThreeLine: true,
-                                  trailing: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Text(
-                                        _statusLabel(request.approvalStatus),
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                        ),
+                                      StatusChip(
+                                        status: request.approvalStatus.value,
+                                        compact: true,
                                       ),
-                                      const Icon(Icons.chevron_right),
+                                      const SizedBox(width: 8),
+                                      const Icon(Icons.chevron_right, size: 18),
                                     ],
                                   ),
                                   onTap: () => _openDetails(request),

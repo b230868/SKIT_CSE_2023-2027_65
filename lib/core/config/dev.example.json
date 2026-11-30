@@ -1,0 +1,5 @@
+{
+  "APP_ENV": "dev",
+  "SUPABASE_URL": "https://YOUR-DEV-PROJECT-REF.supabase.co",
+  "SUPABASE_ANON_KEY": "PASTE-THE-ANON-PUBLIC-KEY-HERE"
+}

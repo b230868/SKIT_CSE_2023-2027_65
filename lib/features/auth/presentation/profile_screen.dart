@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme.dart';
 import '../../../core/utils.dart';
 import '../../../core/widgets/app_text_field.dart';
+import '../../../core/widgets/status_chip.dart';
 import '../data/auth_service.dart';
 import '../models/app_user.dart';
 import '../utils/phone_validator.dart';
@@ -207,6 +208,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final u = widget.user;
     final isStudent = u.role == 'student';
     return Scaffold(
+      backgroundColor: AppTheme.paper,
       appBar: AppBar(title: const Text('Profile')),
       body: SafeArea(
         child: Center(
@@ -250,14 +252,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 u.email,
                                 style: TextStyle(color: Colors.grey.shade700),
                               ),
-                              const SizedBox(height: 2),
-                              Text(
-                                u.roleLabel,
-                                style: const TextStyle(
-                                  color: AppTheme.saffron,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
+                              const SizedBox(height: 6),
+                              RoleBadge(role: u.role),
                               if (u.designation != null &&
                                   u.designation!.isNotEmpty) ...[
                                 const SizedBox(height: 2),

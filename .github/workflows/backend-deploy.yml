@@ -1,0 +1,35 @@
+name: Backend deploy (manual)
+
+# Never runs automatically. Start it from GitHub > Actions > Run workflow.
+# Needs these repository secrets (Settings > Secrets and variables > Actions):
+#   SUPABASE_ACCESS_TOKEN, SUPABASE_DB_PASSWORD, SUPABASE_PROJECT_REF
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Only show what would be applied'
+        type: boolean
+        default: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Check migration file names
+        run: bash scripts/check_migrations.sh supabase/migrations
+      - name: Link project
+        run: supabase link --project-ref "$PROJECT_REF"
+      - name: Dry run
+        run: supabase db push --dry-run
+      - name: Apply migrations
+        if: ${{ !inputs.dry_run }}
+        run: supabase db push

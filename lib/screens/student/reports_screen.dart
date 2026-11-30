@@ -228,7 +228,11 @@ class _ReportsScreenState extends State<ReportsScreen> {
             if (s.hasError) {
               return ListView(children: [
                 const SizedBox(height: 160),
-                const Center(child: Text('Could not load your report.')),
+                Center(
+                  child: Text(s.error is StateError
+                      ? 'Your session has expired. Please sign in again.'
+                      : 'Could not load your report.'),
+                ),
                 Center(child: TextButton(onPressed: _refresh, child: const Text('Retry'))),
               ]);
             }

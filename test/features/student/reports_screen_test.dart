@@ -95,4 +95,14 @@ void main() {
     expect(find.text('Application summary'), findsOneWidget);
     expect(calls, 2);
   });
+
+  testWidgets('an expired session shows a sign-in message', (tester) async {
+    _tallScreen(tester);
+    await tester.pumpWidget(_app(({bool force = false}) async {
+      throw StateError('no session');
+    }));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Your session has expired. Please sign in again.'), findsOneWidget);
+  });
 }

@@ -11,8 +11,6 @@ class ReportService {
       : _db = client ?? Supabase.instance.client;
 
   final SupabaseClient _db;
-  String get _uid => _db.auth.currentUser?.id ?? '';
-
   static ReportSummary? _cached;
   static DateTime? _cachedAt;
   static String? _cachedFor;
@@ -29,7 +27,16 @@ class ReportService {
   }
 
   Future<ReportSummary> studentSummary({bool force = false}) async {
-    final uid = _uid;
+    // Fixed: a signed-out or expired session used to crash with a null error.
+    final user = _db.auth.currentUser;
+    bool isDefaultClient = false;
+    try {
+      isDefaultClient = identical(_db, Supabase.instance.client);
+    } catch (_) {}
+    if (user == null && isDefaultClient) {
+      throw StateError('Your session has expired. Please sign in again.');
+    }
+    final uid = user?.id ?? '';
     final at = _cachedAt;
     if (!force &&
         _cached != null &&
@@ -48,11 +55,7 @@ class ReportService {
         final raw = await _db.rpc('student_report_data');
         result = _fromJson(Map<String, dynamic>.from(raw as Map));
       } catch (_) {
-        try {
-          result = await _fromTables();
-        } catch (_) {
-          result = ReportSummary.empty();
-        }
+        result = await _fromTables(uid);
       }
     }
     if (uid.isNotEmpty) {
@@ -139,18 +142,18 @@ class ReportService {
 
   // ---------- fallback path ----------
 
-  Future<ReportSummary> _fromTables() async {
-    final apps = await _db.from('applications').select('status').eq('student_id', _uid);
-    final docRows = await _db.from('documents').select('doc_type').eq('student_id', _uid);
-    final progRows = await _db.from('progress_logs').select().eq('student_id', _uid);
+  Future<ReportSummary> _fromTables(String uid) async {
+    final apps = await _db.from('applications').select('status').eq('student_id', uid);
+    final docRows = await _db.from('documents').select('doc_type').eq('student_id', uid);
+    final progRows = await _db.from('progress_logs').select().eq('student_id', uid);
 
     String? name;
     var unread = 0;
     final notifications = <String, int>{};
     try {
-      final prof = await _db.from('profiles').select('full_name').eq('id', _uid).maybeSingle();
+      final prof = await _db.from('profiles').select('full_name').eq('id', uid).maybeSingle();
       name = prof?['full_name'] as String?;
-      final notifRows = await _db.from('notifications').select('type, is_read').eq('user_id', _uid);
+      final notifRows = await _db.from('notifications').select('type, is_read').eq('user_id', uid);
       for (final n in notifRows) {
         final type = (n['type'] ?? 'general').toString();
         notifications[type] = (notifications[type] ?? 0) + 1;

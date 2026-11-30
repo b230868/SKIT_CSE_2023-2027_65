@@ -1,0 +1,40 @@
+name: Backend CI
+
+on:
+  pull_request:
+    paths:
+      - 'supabase/**'
+      - 'scripts/**'
+      - '.github/workflows/backend-*.yml'
+  workflow_dispatch:
+
+jobs:
+  check-migrations:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check migration file names
+        continue-on-error: true
+        run: bash scripts/check_migrations.sh supabase/migrations
+
+  # Manual only: builds a throw-away local database from the migrations.
+  # Needs the base schema (supabase/schema.sql) to be inside supabase/migrations first.
+  local-database:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout repository
+        run: echo "Checked out"
+      - uses: supabase/setup-cli@v1
+        with:
+          version: latest
+      - name: Create supabase/config.toml if the repo has none
+        run: supabase init || true
+      - run: supabase start
+      - run: supabase db reset
+      - name: Structure checks (read-only)
+        run: |
+          psql "postgresql://postgres:postgres@127.0.0.1:54322/postgres" \
+            -v ON_ERROR_STOP=1 \
+            -f supabase/verification/s5_data_flow_verification.sql

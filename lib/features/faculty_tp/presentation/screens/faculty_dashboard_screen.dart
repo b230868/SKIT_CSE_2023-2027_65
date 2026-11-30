@@ -11,11 +11,12 @@ import '../../../faculty_reports/presentation/screens/faculty_reports_screen.dar
 import '../../../../screens/student/notification_screen.dart';
 import 'student_monitoring_screen.dart';
 import 'tp_dashboard_screen.dart';
+import '../../../../core/widgets/empty_state_widget.dart';
+import '../../../../core/widgets/kpi_metric_card.dart';
 import '../../data/models/dashboard_stat_item.dart';
 import '../../data/repositories/faculty_dashboard_repository_factory.dart';
 import '../../data/services/faculty_dashboard_service.dart';
 import '../../domain/entities/dashboard_statistics.dart';
-import '../widgets/dashboard_stat_card.dart';
 import '../widgets/dashboard_action_button.dart';
 
 class FacultyDashboardScreen extends StatefulWidget {
@@ -162,38 +163,11 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
 
     if (error != null) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24.0),
-              child: Text(
-                error,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyLarge,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                ElevatedButton(
-                  onPressed: _loadDashboard,
-                  child: const Text('Retry'),
-                ),
-                if (error.contains('sign in')) ...[
-                  const SizedBox(width: 12),
-                  FilledButton(
-                    onPressed: () => AuthService.showAuthDialog(
-                      context,
-                      onSessionChanged: _loadDashboard,
-                    ),
-                    child: const Text('Sign In'),
-                  ),
-                ],
-              ],
-            ),
-          ],
+        child: EmptyStateWidget(
+          title: 'Unable to Load Dashboard',
+          message: error,
+          icon: Icons.error_outline,
+          onRetry: _loadDashboard,
         ),
       );
     }
@@ -202,16 +176,11 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
 
     if (statistics == null) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            const Text('No dashboard data available'),
-            const SizedBox(height: 16),
-            ElevatedButton(
-              onPressed: _loadDashboard,
-              child: const Text('Refresh'),
-            ),
-          ],
+        child: EmptyStateWidget(
+          title: 'No Data Available',
+          message: 'No dashboard statistics are currently available.',
+          icon: Icons.dashboard_outlined,
+          onRetry: _loadDashboard,
         ),
       );
     }
@@ -373,14 +342,23 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
                 crossAxisCount: crossAxisCount,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
+
                 childAspectRatio: crossAxisCount == 1 ? 2.4 : 1.75,
+
+                childAspectRatio: 1.4,
+
                 children: statItems
                     .map(
-                      (item) => DashboardStatCard(
+                      (item) => KpiMetricCard(
                         title: item.title,
+
                         value: item.value,
                         icon: item.icon,
                         accentColor: item.accentColor,
+
+                        value: item.value.toString(),
+                        icon: item.icon,
+
                         onTap: item.onTap,
                       ),
                     )

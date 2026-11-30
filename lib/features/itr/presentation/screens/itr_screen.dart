@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/widgets/empty_state_widget.dart';
+import '../../../../core/widgets/status_chip.dart';
 import '../../data/models/itr_model.dart';
 import '../../data/repositories/itr_repository_provider.dart';
 import '../../data/services/itr_service.dart';
@@ -33,36 +35,6 @@ class _ItrListScreenState extends State<ItrListScreen> {
     await _itrFuture;
   }
 
-  Color _getStatusColor(String status) {
-    switch (status) {
-      case 'submitted':
-        return Colors.blue;
-
-      case 'under_review':
-        return Colors.orange;
-
-      case 'approved':
-      case 'verified':
-        return Colors.green;
-
-      case 'changes_requested':
-        return Colors.deepOrange;
-
-      case 'rejected':
-        return Colors.red;
-
-      case 'draft':
-        return Colors.grey;
-
-      default:
-        return Colors.grey;
-    }
-  }
-
-  String _formatStatus(String status) {
-    return status.replaceAll('_', ' ').toUpperCase();
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -81,37 +53,11 @@ class _ItrListScreenState extends State<ItrListScreen> {
 
           if (snapshot.hasError) {
             return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(
-                      Icons.error_outline,
-                      size: 55,
-                      color: Colors.red,
-                    ),
-                    const SizedBox(height: 16),
-                    const Text(
-                      'Unable to load ITRs',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      snapshot.error.toString(),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 20),
-                    ElevatedButton.icon(
-                      onPressed: _refreshItrs,
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('Try Again'),
-                    ),
-                  ],
-                ),
+              child: EmptyStateWidget(
+                title: 'Unable to Load ITRs',
+                message: snapshot.error.toString(),
+                icon: Icons.error_outline,
+                onRetry: _refreshItrs,
               ),
             );
           }
@@ -124,17 +70,12 @@ class _ItrListScreenState extends State<ItrListScreen> {
               child: ListView(
                 physics: const AlwaysScrollableScrollPhysics(),
                 children: const [
-                  SizedBox(height: 180),
-                  Icon(Icons.description_outlined, size: 70),
-                  SizedBox(height: 20),
-                  Center(
-                    child: Text(
-                      'No ITRs available yet.',
-                      style: TextStyle(fontSize: 17),
-                    ),
+                  SizedBox(height: 120),
+                  EmptyStateWidget(
+                    title: 'No ITRs Available Yet',
+                    message: 'Your internship training records will appear here once registered.',
+                    icon: Icons.description_outlined,
                   ),
-                  SizedBox(height: 8),
-                  Center(child: Text('Your internship ITR will appear here.')),
                 ],
               ),
             );
@@ -162,16 +103,7 @@ class _ItrListScreenState extends State<ItrListScreen> {
                         const SizedBox(height: 6),
                         Text(itr.companyName),
                         const SizedBox(height: 10),
-                        Chip(
-                          label: Text(
-                            _formatStatus(itr.status),
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 11,
-                            ),
-                          ),
-                          backgroundColor: _getStatusColor(itr.status),
-                        ),
+                        StatusChip(status: itr.status),
                       ],
                     ),
                     isThreeLine: true,

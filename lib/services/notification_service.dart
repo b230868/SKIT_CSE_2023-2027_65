@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../features/internship/models/internship.dart';
 import '../models/notification_models.dart';
+import '../models/student_models.dart';
 import 'notification_cache_service.dart';
 
 abstract interface class NotificationDataSource {
@@ -13,6 +14,7 @@ abstract interface class NotificationDataSource {
   Future<void> markAllRead();
   Future<void> delete(String id);
   Future<Internship?> internshipFor(String internshipId);
+  Future<Application?> applicationFor(String applicationId);
 }
 
 class NotificationService implements NotificationDataSource {
@@ -223,6 +225,27 @@ class NotificationService implements NotificationDataSource {
         return Internship.fromMap(row);
       }
     } catch (_) {}
+    return null;
+  }
+
+  /// Loads the student application associated with a notification.
+  @override
+  Future<Application?> applicationFor(String applicationId) async {
+    try {
+      final appRow = await _db
+          .from('applications')
+          .select('*, internships(*)')
+          .eq('id', applicationId)
+          .maybeSingle();
+      if (appRow != null) {
+        return Application.fromMap(appRow);
+      }
+    } catch (_) {}
+
+    final internship = await internshipFor(applicationId);
+    if (internship != null) {
+      return Application(internship);
+    }
     return null;
   }
 }

@@ -60,12 +60,17 @@ class _InternshipListScreenState extends State<InternshipListScreen> {
       selected: isSelected,
       label: Text('$label ($count)'),
       labelStyle: TextStyle(
-        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-        color: isSelected ? Colors.white : Colors.black87,
+        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+        color: isSelected ? Colors.white : AppTheme.ink,
         fontSize: 12,
       ),
       selectedColor: AppTheme.ink,
+      backgroundColor: Colors.white,
       checkmarkColor: Colors.white,
+      side: BorderSide(
+        color: isSelected ? AppTheme.ink : AppTheme.slateBorder,
+      ),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       onSelected: (_) => setState(() => _selectedFilter = value),
     );
   }
