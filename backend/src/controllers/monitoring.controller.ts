@@ -135,7 +135,6 @@ export class MonitoringController {
           },
           approval_reviews: {
             orderBy: { created_at: "desc" },
-            take: 1,
             select: {
               status: true,
               review_stage: true,
