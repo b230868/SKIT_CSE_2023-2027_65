@@ -3,7 +3,11 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/auth/auth_service.dart';
+
+import '../../../../core/widgets/status_chip.dart';
+
 import '../../../../core/widgets/app_search_bar.dart';
+
 import '../../../internship/models/internship.dart';
 import '../../data/models/student_monitoring_item.dart';
 import '../../data/repositories/student_monitoring_repository_factory.dart';
@@ -12,10 +16,12 @@ import 'student_detail_screen.dart';
 
 class StudentMonitoringScreen extends StatefulWidget {
   final bool initialPendingApprovalsOnly;
+  final String? initialStatusFilter;
 
   const StudentMonitoringScreen({
     super.key,
     this.initialPendingApprovalsOnly = false,
+    this.initialStatusFilter,
   });
 
   @override
@@ -33,12 +39,17 @@ class _StudentMonitoringScreenState
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   late bool _pendingApprovalsOnly;
+  late String _statusFilter;
+  String _selectedBranch = 'all';
+  String _selectedCompany = 'all';
   final Map<String, String> _documentStatusOverrides = {};
+  final Set<String> _verifyingDocIds = {};
 
   @override
   void initState() {
     super.initState();
     _pendingApprovalsOnly = widget.initialPendingApprovalsOnly;
+    _statusFilter = widget.initialStatusFilter ?? 'all';
     _service = StudentMonitoringService(
       repository: StudentMonitoringRepositoryFactory.create(),
     );
@@ -89,6 +100,48 @@ class _StudentMonitoringScreenState
     super.dispose();
   }
 
+  List<String> get _availableBranches {
+    final branches = <String>{};
+    for (final s in _students) {
+      final dept = s.department?.trim();
+      if (dept != null && dept.isNotEmpty) {
+        branches.add(dept);
+      }
+    }
+    final list = branches.toList()..sort();
+    return list;
+  }
+
+  List<String> get _availableCompanies {
+    final companies = <String>{};
+    for (final s in _students) {
+      final company = s.companyName?.trim();
+      if (company != null && company.isNotEmpty) {
+        companies.add(company);
+      }
+    }
+    final list = companies.toList()..sort();
+    return list;
+  }
+
+  bool get _hasActiveFilters =>
+      _searchQuery.isNotEmpty ||
+      _pendingApprovalsOnly ||
+      _statusFilter != 'all' ||
+      _selectedBranch != 'all' ||
+      _selectedCompany != 'all';
+
+  void _resetFilters() {
+    _searchController.clear();
+    setState(() {
+      _searchQuery = '';
+      _pendingApprovalsOnly = false;
+      _statusFilter = 'all';
+      _selectedBranch = 'all';
+      _selectedCompany = 'all';
+    });
+  }
+
   List<StudentMonitoringItem> get _filteredStudents {
     final query = _searchQuery.toLowerCase();
     return _students.where((student) {
@@ -96,9 +149,49 @@ class _StudentMonitoringScreenState
           query.isEmpty ||
           student.studentName.toLowerCase().contains(query) ||
           (student.studentEmail?.toLowerCase().contains(query) ?? false) ||
-          (student.rollNumber?.toLowerCase().contains(query) ?? false);
-      return matchesQuery &&
-          (!_pendingApprovalsOnly || student.hasPendingApprovals);
+          (student.rollNumber?.toLowerCase().contains(query) ?? false) ||
+          (student.companyName?.toLowerCase().contains(query) ?? false) ||
+          student.internshipTitle.toLowerCase().contains(query);
+
+      if (!matchesQuery) return false;
+      if (_pendingApprovalsOnly && !student.hasPendingApprovals) return false;
+
+      if (_selectedBranch != 'all') {
+        final dept = student.department?.trim().toLowerCase() ?? '';
+        if (dept != _selectedBranch.toLowerCase()) return false;
+      }
+
+      if (_selectedCompany != 'all') {
+        final company = student.companyName?.trim().toLowerCase() ?? '';
+        if (company != _selectedCompany.toLowerCase()) return false;
+      }
+
+      if (_statusFilter != 'all') {
+        final iStatus =
+            (student.internshipStatus ?? student.applicationStatus)
+                .toLowerCase();
+        final aStatus = student.applicationStatus.toLowerCase();
+        switch (_statusFilter) {
+          case 'pending':
+            if (iStatus != 'pending' &&
+                aStatus != 'pending' &&
+                !student.hasPendingApprovals) {
+              return false;
+            }
+            break;
+          case 'ongoing':
+            if (iStatus != 'active' && iStatus != 'approved') return false;
+            break;
+          case 'completed':
+            if (iStatus != 'completed') return false;
+            break;
+          case 'rejected':
+            if (iStatus != 'rejected' && aStatus != 'rejected') return false;
+            break;
+        }
+      }
+
+      return true;
     }).toList();
   }
 
@@ -108,6 +201,12 @@ class _StudentMonitoringScreenState
     String? rejectionReason,
     String? remarks,
   }) async {
+    if (_verifyingDocIds.contains(documentId)) return;
+
+    setState(() {
+      _verifyingDocIds.add(documentId);
+    });
+
     try {
       await _service.verifyStudentDocument(
         documentId: documentId,
@@ -116,18 +215,66 @@ class _StudentMonitoringScreenState
         remarks: remarks,
       );
       if (!mounted) return;
+      final normalizedStatus =
+          (status == 'approved' || status == 'verified') ? 'approved' : 'rejected';
+      final now = DateTime.now();
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            status == 'approved'
+            normalizedStatus == 'approved'
                 ? 'Document verified by Faculty successfully.'
                 : 'Document rejected by Faculty.',
           ),
-          backgroundColor: status == 'approved' ? Colors.green : Colors.red,
+          backgroundColor:
+              normalizedStatus == 'approved' ? Colors.green : Colors.red,
         ),
       );
       setState(() {
-        _documentStatusOverrides[documentId] = status;
+        _documentStatusOverrides[documentId] = normalizedStatus;
+        _students = _students.map((student) {
+          final hasTargetDoc = student.documents.any(
+            (d) => d is InternshipDocument && d.id == documentId,
+          );
+          if (!hasTargetDoc) return student;
+          final updatedDocs = student.documents.map((d) {
+            if (d is InternshipDocument && d.id == documentId) {
+              return d.copyWith(
+                facultyStatus: normalizedStatus,
+                facultyRemarks: remarks,
+                facultyRejectionReason:
+                    normalizedStatus == 'rejected' ? rejectionReason : null,
+                facultyVerifiedAt: now,
+              );
+            }
+            return d;
+          }).toList();
+
+          return StudentMonitoringItem(
+            studentId: student.studentId,
+            studentName: student.studentName,
+            internshipId: student.internshipId,
+            internshipTitle: student.internshipTitle,
+            applicationStatus: student.applicationStatus,
+            studentEmail: student.studentEmail,
+            rollNumber: student.rollNumber,
+            department: student.department,
+            batchYear: student.batchYear,
+            companyName: student.companyName,
+            internshipStatus: student.internshipStatus,
+            itrStatus: student.itrStatus,
+            hasCertificate: student.hasCertificate,
+            certificateStatus: student.certificateStatus,
+            progress: student.progress,
+            hasPendingApprovals: student.hasPendingApprovals,
+            companyEvaluationScore: student.companyEvaluationScore,
+            companyEvaluationGrade: student.companyEvaluationGrade,
+            attendanceRate: student.attendanceRate,
+            companyRemarks: student.companyRemarks,
+            companyEvaluatorName: student.companyEvaluatorName,
+            documents: updatedDocs,
+          );
+        }).toList();
       });
     } catch (e) {
       if (!mounted) return;
@@ -137,6 +284,12 @@ class _StudentMonitoringScreenState
           backgroundColor: Colors.red,
         ),
       );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _verifyingDocIds.remove(documentId);
+        });
+      }
     }
   }
 
@@ -300,71 +453,245 @@ class _StudentMonitoringScreenState
       );
     }
 
-    final filteredStudents = _filteredStudents;
-    if (filteredStudents.isEmpty) {
+    if (_students.isEmpty) {
       return Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('No students match your filter criteria.'),
-            const SizedBox(height: 8),
-            TextButton(
-              onPressed: () {
-                _searchController.clear();
-                setState(() {
-                  _searchQuery = '';
-                  _pendingApprovalsOnly = false;
-                });
-              },
-              child: const Text('Reset All Filters'),
-            ),
-          ],
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.people_outline, size: 52, color: Colors.grey.shade400),
+              const SizedBox(height: 12),
+              const Text(
+                'No students found in your authorized faculty scope.',
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 12),
+              ElevatedButton.icon(
+                onPressed: _loadStudents,
+                icon: const Icon(Icons.refresh),
+                label: const Text('Refresh'),
+              ),
+            ],
+          ),
         ),
       );
     }
 
+    final filteredStudents = _filteredStudents;
+    final branches = _availableBranches;
+    final companies = _availableCompanies;
+    final selectedBranchValue =
+        branches.any((b) => b.toLowerCase() == _selectedBranch.toLowerCase())
+            ? branches.firstWhere(
+                (b) => b.toLowerCase() == _selectedBranch.toLowerCase(),
+              )
+            : 'all';
+    final selectedCompanyValue =
+        companies.any((c) => c.toLowerCase() == _selectedCompany.toLowerCase())
+            ? companies.firstWhere(
+                (c) => c.toLowerCase() == _selectedCompany.toLowerCase(),
+              )
+            : 'all';
+
     return Column(
       children: [
         Padding(
+
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
+          child: TextField(
+            controller: _searchController,
+            decoration: InputDecoration(
+              hintText: 'Search by student name, roll no, email, or company...',
+              prefixIcon: const Icon(Icons.search),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+              isDense: true,
+              suffixIcon: _searchQuery.isEmpty
+                  ? null
+                  : IconButton(
+                      icon: const Icon(Icons.clear),
+                      onPressed: () {
+                        _searchController.clear();
+                        setState(() => _searchQuery = '');
+                      },
+                    ),
+            ),
+            onChanged: (value) =>
+                setState(() => _searchQuery = value.trim()),
+
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
           child: AppSearchBar(
             controller: _searchController,
             hintText: 'Search by student name, email, or roll no...',
             onChanged: (value) => setState(() => _searchQuery = value.trim()),
             onClear: () => setState(() => _searchQuery = ''),
+
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+          child: Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilterChip(
+                label: const Text('Pending Approvals'),
+                selected: _pendingApprovalsOnly,
+                onSelected: (selected) =>
+                    setState(() => _pendingApprovalsOnly = selected),
+              ),
+              SizedBox(
+                width: 155,
+                child: DropdownButtonFormField<String>(
+                  initialValue: _statusFilter,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Status',
+                    isDense: true,
+                    contentPadding: EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    border: OutlineInputBorder(),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'all', child: Text('All Statuses')),
+                    DropdownMenuItem(value: 'pending', child: Text('Pending')),
+                    DropdownMenuItem(value: 'ongoing', child: Text('Ongoing')),
+                    DropdownMenuItem(
+                      value: 'completed',
+                      child: Text('Completed'),
+                    ),
+                    DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) setState(() => _statusFilter = val);
+                  },
+                ),
+              ),
+              if (branches.isNotEmpty)
+                SizedBox(
+                  width: 155,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: selectedBranchValue,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Branch',
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      const DropdownMenuItem(
+                        value: 'all',
+                        child: Text('All Branches'),
+                      ),
+                      ...branches.map(
+                        (b) => DropdownMenuItem(
+                          value: b,
+                          child: Text(b, overflow: TextOverflow.ellipsis),
+                        ),
+                      ),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) setState(() => _selectedBranch = val);
+                    },
+                  ),
+                ),
+              if (companies.isNotEmpty)
+                SizedBox(
+                  width: 170,
+                  child: DropdownButtonFormField<String>(
+                    initialValue: selectedCompanyValue,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Company',
+                      isDense: true,
+                      contentPadding: EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 8,
+                      ),
+                      border: OutlineInputBorder(),
+                    ),
+                    items: [
+                      const DropdownMenuItem(
+                        value: 'all',
+                        child: Text('All Companies'),
+                      ),
+                      ...companies.map(
+                        (c) => DropdownMenuItem(
+                          value: c,
+                          child: Text(c, overflow: TextOverflow.ellipsis),
+                        ),
+                      ),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) setState(() => _selectedCompany = val);
+                    },
+                  ),
+                ),
+              if (_hasActiveFilters)
+                TextButton.icon(
+                  onPressed: _resetFilters,
+                  icon: const Icon(Icons.filter_alt_off, size: 18),
+                  label: const Text('Reset Filters'),
+                ),
+            ],
           ),
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
           child: Align(
             alignment: Alignment.centerLeft,
-            child: FilterChip(
-              label: const Text('Pending Approvals'),
-              selected: _pendingApprovalsOnly,
-              onSelected: (selected) =>
-                  setState(() => _pendingApprovalsOnly = selected),
+            child: Text(
+              'Showing ${filteredStudents.length} of ${_students.length} records',
+              style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
             ),
           ),
         ),
+        const SizedBox(height: 4),
         Expanded(
-          child: RefreshIndicator(
-            onRefresh: _loadStudents,
-            child: ListView.builder(
+          child: filteredStudents.isEmpty
+              ? Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Text('No students match your filter criteria.'),
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: _resetFilters,
+                        icon: const Icon(Icons.restart_alt),
+                        label: const Text('Reset All Filters'),
+                      ),
+                    ],
+                  ),
+                )
+              : RefreshIndicator(
+                  onRefresh: _loadStudents,
+                  child: ListView.builder(
         padding: const EdgeInsets.all(16),
         itemCount: filteredStudents.length,
         itemBuilder: (context, index) {
           final student = filteredStudents[index];
 
           return InkWell(
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => StudentDetailScreen(
-                  studentId: student.studentId,
-                  internshipId: student.internshipId,
-                  studentName: student.studentName,
-                ),
-              ),
-            ),
+            onTap: () => Navigator.of(context)
+                .push(
+                  MaterialPageRoute(
+                    builder: (_) => StudentDetailScreen(
+                      studentId: student.studentId,
+                      internshipId: student.internshipId,
+                      studentName: student.studentName,
+                    ),
+                  ),
+                )
+                .then((_) => _loadStudents()),
             child: Card(
             margin: const EdgeInsets.only(bottom: 12),
             child: Padding(
@@ -373,6 +700,7 @@ class _StudentMonitoringScreenState
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const CircleAvatar(
                         child: Icon(Icons.person_outline),
@@ -404,13 +732,19 @@ class _StudentMonitoringScreenState
                                   color: Colors.grey.shade600,
                                 ),
                               ),
-                            if (student.rollNumber != null ||
+                            if (student.department != null ||
+                                student.rollNumber != null ||
                                 student.studentEmail != null)
                               Text(
                                 [
-                                  if (student.rollNumber != null)
+                                  if (student.department != null &&
+                                      student.department!.isNotEmpty)
+                                    student.department!,
+                                  if (student.rollNumber != null &&
+                                      student.rollNumber!.isNotEmpty)
                                     student.rollNumber!,
-                                  if (student.studentEmail != null)
+                                  if (student.studentEmail != null &&
+                                      student.studentEmail!.isNotEmpty)
                                     student.studentEmail!,
                                 ].join(' • '),
                                 style: TextStyle(
@@ -418,8 +752,9 @@ class _StudentMonitoringScreenState
                                   color: Colors.grey.shade600,
                                 ),
                               ),
+                            const SizedBox(height: 2),
                             Text(
-                              '${student.progress}%',
+                              'Progress: ${student.progress}%',
                               style: const TextStyle(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -428,12 +763,28 @@ class _StudentMonitoringScreenState
                           ],
                         ),
                       ),
-                      Chip(
-                        label: Text(
-                          student.applicationStatus.toUpperCase(),
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                        visualDensity: VisualDensity.compact,
+                      const SizedBox(width: 8),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          StatusChip(
+                            status: student.internshipStatus ??
+                                student.applicationStatus,
+                          ),
+                          if (student.internshipStatus != null &&
+                              student.internshipStatus!.toLowerCase() !=
+                                  student.applicationStatus.toLowerCase()) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              'Review: ${student.applicationStatus.toUpperCase()}',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.grey.shade700,
+                              ),
+                            ),
+                          ],
+                        ],
                       ),
                     ],
                   ),
@@ -777,6 +1128,13 @@ class _StudentMonitoringScreenState
                         style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
                       ),
                     ],
+                    if (doc.facultyVerifiedAt != null) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        'on ${doc.facultyVerifiedAt!.toLocal().toString().split(' ')[0]}',
+                        style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
+                      ),
+                    ],
                   ],
                 ),
                 if (doc.facultyRejectionReason != null && doc.facultyRejectionReason!.isNotEmpty)
@@ -800,30 +1158,69 @@ class _StudentMonitoringScreenState
           ),
           const SizedBox(height: 6),
           // Faculty Verification Action Buttons
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              OutlinedButton.icon(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: Colors.red,
-                  side: const BorderSide(color: Colors.red),
-                  visualDensity: VisualDensity.compact,
-                ),
-                onPressed: () => _showRejectDialog(doc),
-                icon: const Icon(Icons.close, size: 14),
-                label: const Text('Reject', style: TextStyle(fontSize: 12)),
-              ),
-              const SizedBox(width: 8),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                  backgroundColor: Colors.green,
-                  visualDensity: VisualDensity.compact,
-                ),
-                onPressed: () => _showApproveDialog(doc),
-                icon: const Icon(Icons.check, size: 14),
-                label: const Text('Approve', style: TextStyle(fontSize: 12)),
-              ),
-            ],
+          Builder(
+            builder: (context) {
+              final isBusy = _verifyingDocIds.contains(doc.id);
+              final isAlreadyApproved =
+                  effectiveFacultyStatus.toLowerCase() == 'approved' ||
+                  effectiveFacultyStatus.toLowerCase() == 'verified';
+              final isAlreadyRejected =
+                  effectiveFacultyStatus.toLowerCase() == 'rejected';
+              return Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: Colors.red,
+                      side: BorderSide(
+                        color: (isBusy || isAlreadyRejected)
+                            ? Colors.grey.shade400
+                            : Colors.red,
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: (isBusy || isAlreadyRejected)
+                        ? null
+                        : () => _showRejectDialog(doc),
+                    icon: isBusy
+                        ? const SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.close, size: 14),
+                    label: Text(
+                      isAlreadyRejected ? 'Rejected' : 'Reject',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: Colors.green,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: (isBusy || isAlreadyApproved)
+                        ? null
+                        : () => _showApproveDialog(doc),
+                    icon: isBusy
+                        ? const SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.check, size: 14),
+                    label: Text(
+                      isAlreadyApproved ? 'Verified' : 'Approve',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ],
       ),

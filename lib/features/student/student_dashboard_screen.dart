@@ -309,38 +309,27 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                 Row(
                   children: [
                     _QuickActionTile(
-                      icon: Icons.campaign_outlined,
-                      label: 'Placements',
-                      subtitle: 'Notices & drives',
+                      icon: Icons.search_outlined,
+                      label: 'Browse',
+                      subtitle: 'Find internships',
                       color: const Color(0xFF3B82F6),
-                      onTap: () {
-                        if (widget.onNavigate != null) {
-                          widget.onNavigate!(1);
-                        } else {
-                          Navigator.of(context).push(
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  StudentPlacementsHubScreen(user: widget.user),
-                            ),
-                          );
-                        }
-                      },
+                      onTap: widget.onApply,
                     ),
                     const SizedBox(width: 10),
                     _QuickActionTile(
-                      icon: Icons.question_answer_outlined,
-                      label: 'T&P Help',
-                      subtitle: 'FAQs & NOC',
+                      icon: Icons.upload_file_outlined,
+                      label: 'Upload Doc',
+                      subtitle: 'Offer & reports',
                       color: const Color(0xFF10B981),
                       onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => StudentPlacementsHubScreen(
-                              user: widget.user,
-                              initialTabIndex: 1,
-                            ),
-                          ),
-                        );
+                        if (latestInternship != null) {
+                          _openApplicationDetail(
+                            latestInternship,
+                            tabIndex: 1,
+                          );
+                        } else {
+                          _navigateToApplications();
+                        }
                       },
                     ),
                     const SizedBox(width: 10),

@@ -1,3 +1,5 @@
+import '../../../internship/models/internship.dart';
+
 class StudentMonitoringDetail {
   // Personal & Academic
   final String studentId;
@@ -20,10 +22,12 @@ class StudentMonitoringDetail {
   final String? internshipTitle;
   final String? companyName;
   final String? internshipMode;
+  final DateTime? internshipCreatedAt;
   final DateTime? startDate;
   final DateTime? endDate;
   final String? internshipStatus;
   final int progress;
+  final DateTime? latestProgressAt;
   final String? description;
   final String? industryName;
   final String? industryAddress;
@@ -57,7 +61,8 @@ class StudentMonitoringDetail {
   final DateTime? certificateCreatedAt;
   final DateTime? certificateUpdatedAt;
 
-  // Approval Reviews
+  // Documents & Approval Reviews
+  final List<InternshipDocument> documents;
   final List<StudentApprovalReviewItem> approvalReviews;
 
   const StudentMonitoringDetail({
@@ -79,10 +84,12 @@ class StudentMonitoringDetail {
     this.internshipTitle,
     this.companyName,
     this.internshipMode,
+    this.internshipCreatedAt,
     this.startDate,
     this.endDate,
     this.internshipStatus,
     this.progress = 0,
+    this.latestProgressAt,
     this.description,
     this.industryName,
     this.industryAddress,
@@ -111,6 +118,7 @@ class StudentMonitoringDetail {
     this.certificateStatus,
     this.certificateCreatedAt,
     this.certificateUpdatedAt,
+    this.documents = const [],
     this.approvalReviews = const [],
   });
 
@@ -146,6 +154,7 @@ class StudentApprovalReviewItem {
   final String reviewStage;
   final String status;
   final String? remarks;
+  final String? reviewerName;
   final DateTime? createdAt;
 
   const StudentApprovalReviewItem({
@@ -153,6 +162,7 @@ class StudentApprovalReviewItem {
     required this.reviewStage,
     required this.status,
     this.remarks,
+    this.reviewerName,
     this.createdAt,
   });
 }
