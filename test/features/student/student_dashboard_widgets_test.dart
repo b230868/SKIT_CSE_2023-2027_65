@@ -164,12 +164,12 @@ void main() {
 
         // Tap 'Pending' stat card
         await tester.tap(find.text('Pending'));
-        expect(navigatedTab, 1);
+        expect(navigatedTab, 2);
         expect(navigatedFilter, 'pending');
 
         // Tap 'Approved' stat card
         await tester.tap(find.text('Approved'));
-        expect(navigatedTab, 1);
+        expect(navigatedTab, 2);
         expect(navigatedFilter, 'approved');
       },
     );

@@ -4,6 +4,7 @@ import '../../../../core/auth/auth_service.dart';
 import '../../../internship/models/internship.dart';
 import '../models/student_monitoring_detail.dart';
 import '../models/student_monitoring_item.dart';
+import 'faculty_scope_resolver.dart';
 import 'student_monitoring_repository.dart';
 
 class SupabaseStudentMonitoringRepository
@@ -32,6 +33,8 @@ class SupabaseStudentMonitoringRepository
     await AuthService.requireAuthenticatedClient(client: client);
 
     try {
+      final scope = await FacultyScopeResolver.resolve(client);
+
       final response = await client
           .from('internships')
           .select('''
@@ -61,6 +64,7 @@ class SupabaseStudentMonitoringRepository
           status,
           review_stage,
           remarks,
+          reviewer_id,
           created_at
         )
       ''')
@@ -122,8 +126,36 @@ class SupabaseStudentMonitoringRepository
         }
       }
 
-      final internshipIds =
-          internshipList.map((e) => (e as Map)['id']?.toString() ?? '').toList();
+      final List<Map<String, dynamic>> scopedInternships = [];
+      for (final item in internshipList) {
+        final map = Map<String, dynamic>.from(item as Map);
+        final studentId = map['student_id']?.toString() ?? '';
+        final student = studentsByKey[studentId] ?? <String, dynamic>{};
+        final userId = student['user_id']?.toString();
+        final profile =
+            profilesMap[studentId] ??
+            (userId != null ? profilesMap[userId] : null) ??
+            <String, dynamic>{};
+        final dept =
+            student['department'] as String? ??
+            profile['department'] as String? ??
+            profile['branch'] as String?;
+
+        if (FacultyScopeResolver.isStudentInScope(
+          scope: scope,
+          studentIdentifiers: [studentId, student['id']?.toString(), userId],
+          studentDepartment: dept,
+        )) {
+          scopedInternships.add(map);
+        }
+      }
+
+      if (scopedInternships.isEmpty) return [];
+
+      final internshipIds = scopedInternships
+          .map((e) => e['id']?.toString() ?? '')
+          .where((id) => id.isNotEmpty)
+          .toList();
 
       final Map<String, Map<String, dynamic>> evaluationsMap = {};
       final Map<String, double> attendanceRateMap = {};
@@ -219,21 +251,11 @@ class SupabaseStudentMonitoringRepository
         if (map['faculty_verified_by_name'] == null && fvBy != null) {
           map['faculty_verified_by_name'] = helperProfileNames[fvBy];
         }
-        final filePath = map['file_path']?.toString() ?? '';
-        if ((map['file_url'] == null ||
-                map['file_url'].toString().trim().isEmpty) &&
-            filePath.isNotEmpty) {
-          map['file_url'] = await getFileUrl(
-            bucket: 'internship-docs',
-            path: filePath,
-          );
-        }
         final doc = InternshipDocument.fromMap(map);
         docsMap.putIfAbsent(internshipId, () => []).add(doc);
       }
 
-      for (final item in internshipList) {
-        final map = Map<String, dynamic>.from(item as Map);
+      for (final map in scopedInternships) {
         final studentId = map['student_id']?.toString() ?? '';
 
         final student = studentsByKey[studentId] ?? <String, dynamic>{};
@@ -373,6 +395,7 @@ class SupabaseStudentMonitoringRepository
     await AuthService.requireAuthenticatedClient(client: client);
 
     try {
+      final scope = await FacultyScopeResolver.resolve(client);
       Map<String, dynamic> preloadedStudent = {};
       if (internshipId == null || internshipId.isEmpty) {
         try {
@@ -441,6 +464,7 @@ class SupabaseStudentMonitoringRepository
           status,
           review_stage,
           remarks,
+          reviewer_id,
           created_at
         )
       ''');
@@ -491,6 +515,27 @@ class SupabaseStudentMonitoringRepository
           if (p != null) profile = Map<String, dynamic>.from(p);
         } catch (_) {}
 
+        final resolvedDept =
+            student['department'] as String? ??
+            profile['department'] as String? ??
+            profile['branch'] as String?;
+
+        if (!FacultyScopeResolver.isStudentInScope(
+          scope: scope,
+          studentIdentifiers: [
+            studentId,
+            effectiveStudentId,
+            student['id']?.toString(),
+            student['user_id']?.toString(),
+            profile['id']?.toString(),
+          ],
+          studentDepartment: resolvedDept,
+        )) {
+          throw const UnauthorizedException(
+            'Your account does not have permission to view this student record.',
+          );
+        }
+
         final industry = map['industries'] is Map
             ? Map<String, dynamic>.from(map['industries'] as Map)
             : <String, dynamic>{};
@@ -516,23 +561,113 @@ class SupabaseStudentMonitoringRepository
           certMap = Map<String, dynamic>.from(map['certificates'] as Map);
         }
 
+        // Fetch reviewer names, documents, and latest progress update for timeline
+        final rawReviews = map['approval_reviews'] is List
+            ? (map['approval_reviews'] as List)
+                  .map((r) => Map<String, dynamic>.from(r as Map))
+                  .toList()
+            : <Map<String, dynamic>>[];
+
+        final List<Map<String, dynamic>> rawDocs = [];
+        final helperIds = <String>{
+          for (final r in rawReviews)
+            if (r['reviewer_id'] != null) r['reviewer_id'].toString(),
+        };
+
+        final effectiveInternshipId = map['id']?.toString();
+        if (effectiveInternshipId != null && effectiveInternshipId.isNotEmpty) {
+          try {
+            final docRows = await client
+                .from('internship_documents')
+                .select('*')
+                .eq('internship_id', effectiveInternshipId)
+                .order('created_at', ascending: false);
+            for (final d in (docRows as List)) {
+              final dm = Map<String, dynamic>.from(d as Map);
+              rawDocs.add(dm);
+              final vb = dm['verified_by']?.toString();
+              final fvb = dm['faculty_verified_by']?.toString();
+              if (vb != null && vb.isNotEmpty) helperIds.add(vb);
+              if (fvb != null && fvb.isNotEmpty) helperIds.add(fvb);
+            }
+          } catch (_) {}
+        }
+
+        final Map<String, String> helperNames = {};
+        if (helperIds.isNotEmpty) {
+          try {
+            final profRows = await client
+                .from('profiles')
+                .select('id, full_name')
+                .inFilter('id', helperIds.toList());
+            for (final pr in (profRows as List)) {
+              final id = pr['id']?.toString();
+              final name = pr['full_name']?.toString();
+              if (id != null && name != null && name.isNotEmpty) {
+                helperNames[id] = name;
+              }
+            }
+          } catch (_) {}
+        }
+
+        DateTime? latestProgressAt;
+        if (effectiveInternshipId != null && effectiveInternshipId.isNotEmpty) {
+          for (final table in [
+            'progress_updates',
+            'internship_progress_updates',
+          ]) {
+            try {
+              final rows = await client
+                  .from(table)
+                  .select('submitted_at, created_at')
+                  .eq('internship_id', effectiveInternshipId)
+                  .order('created_at', ascending: false)
+                  .limit(1);
+              final list = rows as List;
+              if (list.isNotEmpty) {
+                final pr = Map<String, dynamic>.from(list.first as Map);
+                final rawDt =
+                    pr['submitted_at']?.toString() ??
+                    pr['created_at']?.toString();
+                final parsed = rawDt != null ? DateTime.tryParse(rawDt) : null;
+                if (parsed != null &&
+                    (latestProgressAt == null ||
+                        parsed.isAfter(latestProgressAt))) {
+                  latestProgressAt = parsed;
+                }
+              }
+            } catch (_) {}
+          }
+        }
+
+        final documents = rawDocs.map((dm) {
+          final vb = dm['verified_by']?.toString();
+          final fvb = dm['faculty_verified_by']?.toString();
+          if (dm['verified_by_name'] == null && vb != null) {
+            dm['verified_by_name'] = helperNames[vb];
+          }
+          if (dm['faculty_verified_by_name'] == null && fvb != null) {
+            dm['faculty_verified_by_name'] = helperNames[fvb];
+          }
+          return InternshipDocument.fromMap(dm);
+        }).toList();
+
         // Extract Approval Reviews
         final reviews = <StudentApprovalReviewItem>[];
-        if (map['approval_reviews'] is List) {
-          for (final r in map['approval_reviews'] as List) {
-            final rMap = Map<String, dynamic>.from(r as Map);
-            reviews.add(
-              StudentApprovalReviewItem(
-                id: rMap['id'] as String? ?? '',
-                reviewStage: rMap['review_stage'] as String? ?? 'faculty',
-                status: rMap['status'] as String? ?? 'pending',
-                remarks: rMap['remarks'] as String?,
-                createdAt: rMap['created_at'] != null
-                    ? DateTime.tryParse(rMap['created_at'].toString())
-                    : null,
-              ),
-            );
-          }
+        for (final rMap in rawReviews) {
+          final reviewerId = rMap['reviewer_id']?.toString();
+          reviews.add(
+            StudentApprovalReviewItem(
+              id: rMap['id'] as String? ?? '',
+              reviewStage: rMap['review_stage'] as String? ?? 'faculty',
+              status: rMap['status'] as String? ?? 'pending',
+              remarks: rMap['remarks'] as String?,
+              reviewerName: reviewerId != null ? helperNames[reviewerId] : null,
+              createdAt: rMap['created_at'] != null
+                  ? DateTime.tryParse(rMap['created_at'].toString())
+                  : null,
+            ),
+          );
         }
 
         return StudentMonitoringDetail(
@@ -540,7 +675,7 @@ class SupabaseStudentMonitoringRepository
           userId: student['user_id'] as String?,
           studentName: profile['full_name'] as String? ?? 'Unknown Student',
           studentEmail: profile['email'] as String? ?? 'N/A',
-          rollNumber: student['roll_number'] as String?,
+          rollNumber: student['roll_number'] as String? ?? profile['enrollment_no'] as String?,
           department:
               student['department'] as String? ??
               profile['department'] as String?,
@@ -571,10 +706,14 @@ class SupabaseStudentMonitoringRepository
           endDate: map['end_date'] != null
               ? DateTime.tryParse(map['end_date'].toString())
               : null,
+          internshipCreatedAt: map['created_at'] != null
+              ? DateTime.tryParse(map['created_at'].toString())
+              : null,
           internshipStatus: map['status'] as String?,
           progress: map['progress'] is num
               ? (map['progress'] as num).toInt()
               : 0,
+          latestProgressAt: latestProgressAt,
           description: map['description'] as String?,
           industryName: industry['name'] as String?,
           industryAddress: industry['address'] as String?,
@@ -617,6 +756,7 @@ class SupabaseStudentMonitoringRepository
           certificateUpdatedAt: certMap?['updated_at'] != null
               ? DateTime.tryParse(certMap!['updated_at'].toString())
               : null,
+          documents: documents,
           approvalReviews: reviews,
         );
       }
@@ -644,6 +784,26 @@ class SupabaseStudentMonitoringRepository
       } catch (_) {}
 
       if (sMap.isNotEmpty || profile.isNotEmpty) {
+        final fallbackDept =
+            sMap['department'] as String? ??
+            profile['department'] as String? ??
+            profile['branch'] as String?;
+
+        if (!FacultyScopeResolver.isStudentInScope(
+          scope: scope,
+          studentIdentifiers: [
+            studentId,
+            sMap['id']?.toString(),
+            sMap['user_id']?.toString(),
+            profile['id']?.toString(),
+          ],
+          studentDepartment: fallbackDept,
+        )) {
+          throw const UnauthorizedException(
+            'Your account does not have permission to view this student record.',
+          );
+        }
+
         return StudentMonitoringDetail(
           studentId: studentId,
           userId: sMap['user_id'] as String? ?? profile['id'] as String?,
@@ -720,6 +880,92 @@ class SupabaseStudentMonitoringRepository
     }
 
     await AuthService.requireAuthenticatedClient(client: client);
+    final scope = await FacultyScopeResolver.resolve(client);
+    final normalizedStatus =
+        (status == 'approved' || status == 'verified') ? 'approved' : 'rejected';
+
+    if (normalizedStatus == 'rejected' &&
+        (rejectionReason == null || rejectionReason.trim().isEmpty)) {
+      throw ArgumentError('Please provide a reason for rejecting this document.');
+    }
+
+    final existingDoc = await client
+        .from('internship_documents')
+        .select('id, internship_id, faculty_status')
+        .eq('id', documentId)
+        .maybeSingle();
+
+    if (existingDoc == null) {
+      throw StateError('Document not found.');
+    }
+
+    final currentStatus =
+        existingDoc['faculty_status']?.toString().toLowerCase() ?? 'pending';
+    if (currentStatus == normalizedStatus) {
+      throw StateError(
+        'Document is already marked as $normalizedStatus.',
+      );
+    }
+
+    if (scope.restricted) {
+      final internshipId = existingDoc['internship_id']?.toString();
+      if (internshipId == null || internshipId.isEmpty) {
+        throw const UnauthorizedException(
+          'Your account does not have permission to verify this document.',
+        );
+      }
+      final internship = await client
+          .from('internships')
+          .select('student_id')
+          .eq('id', internshipId)
+          .maybeSingle();
+      final docStudentId = internship?['student_id']?.toString();
+      if (docStudentId == null) {
+        throw const UnauthorizedException(
+          'Your account does not have permission to verify this document.',
+        );
+      }
+
+      Map<String, dynamic>? stud;
+      Map<String, dynamic>? prof;
+      try {
+        final s = await client
+            .from('students')
+            .select('id, user_id, department')
+            .or('id.eq.$docStudentId,user_id.eq.$docStudentId')
+            .maybeSingle();
+        if (s != null) stud = Map<String, dynamic>.from(s);
+      } catch (_) {}
+      final uid = stud?['user_id']?.toString() ?? docStudentId;
+      try {
+        final p = await client
+            .from('profiles')
+            .select('department, branch')
+            .eq('id', uid)
+            .maybeSingle();
+        if (p != null) prof = Map<String, dynamic>.from(p);
+      } catch (_) {}
+
+      final dept =
+          stud?['department']?.toString() ??
+          prof?['department']?.toString() ??
+          prof?['branch']?.toString();
+
+      if (!FacultyScopeResolver.isStudentInScope(
+        scope: scope,
+        studentIdentifiers: [
+          docStudentId,
+          stud?['id']?.toString(),
+          stud?['user_id']?.toString(),
+        ],
+        studentDepartment: dept,
+      )) {
+        throw const UnauthorizedException(
+          'Your account does not have permission to verify documents for this student.',
+        );
+      }
+    }
+
     final currentUserId = client.auth.currentUser?.id;
     String? verifierName;
     if (currentUserId != null) {
@@ -733,16 +979,14 @@ class SupabaseStudentMonitoringRepository
       } catch (_) {}
     }
 
-    final normalizedStatus =
-        (status == 'approved' || status == 'verified') ? 'approved' : 'rejected';
-
     await client
         .from('internship_documents')
         .update({
           'faculty_status': normalizedStatus,
           'faculty_rejection_reason':
-              normalizedStatus == 'rejected' ? rejectionReason : null,
-          'faculty_remarks': remarks,
+              normalizedStatus == 'rejected' ? rejectionReason?.trim() : null,
+          'faculty_remarks':
+              remarks != null && remarks.trim().isNotEmpty ? remarks.trim() : null,
           'faculty_verified_by': currentUserId,
           if (verifierName != null && verifierName.isNotEmpty)
             'faculty_verified_by_name': verifierName,

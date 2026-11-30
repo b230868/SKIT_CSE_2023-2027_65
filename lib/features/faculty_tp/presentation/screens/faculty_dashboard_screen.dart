@@ -29,6 +29,7 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
   late final FacultyDashboardService _service;
 
   DashboardStatistics? _statistics;
+  UserProfile? _currentProfile;
   bool _isLoading = true;
   String? _error;
 
@@ -52,13 +53,18 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
     }
 
     try {
-      final statistics = await _service.loadStatistics(
-        stage: ApprovalReviewStage.faculty,
-      );
+      final profileFuture = AuthService().getCurrentUserProfile();
+      final profile = await profileFuture;
+      final stage = profile?.role == AppRole.tpOfficer
+          ? ApprovalReviewStage.tpAdmin
+          : ApprovalReviewStage.faculty;
+
+      final statistics = await _service.loadStatistics(stage: stage);
 
       if (!mounted) return;
 
       setState(() {
+        _currentProfile = profile;
         _statistics = statistics;
         _isLoading = false;
       });
@@ -74,7 +80,7 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
         message =
             'Your account does not have permission to access dashboard data.';
       } else {
-        message = 'Unable to load dashboard';
+        message = 'Unable to load dashboard. Please pull to refresh or retry.';
       }
 
       setState(() {
@@ -84,11 +90,24 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
     }
   }
 
+  Future<void> _openAndRefresh(Widget screen) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => screen),
+    );
+    if (mounted) {
+      await _loadDashboard();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final canSwitchToTp =
+        _currentProfile?.role == AppRole.tpOfficer ||
+        _currentProfile?.role == AppRole.admin;
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Faculty & T&P Dashboard'),
+        title: const Text('Faculty Dashboard'),
         actions: [
           IconButton(
             onPressed: () => AuthService.showAuthDialog(
@@ -103,25 +122,16 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
             tooltip: AuthService.hasActiveSession ? 'Account' : 'Sign In',
           ),
           IconButton(
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const FacultyReportsScreen()),
-              );
-            },
+            onPressed: () => _openAndRefresh(const FacultyReportsScreen()),
             icon: const Icon(Icons.bar_chart),
             tooltip: 'Reports & Analytics',
           ),
-          IconButton(
-            onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const TpDashboardScreen()),
-              );
-            },
-            icon: const Icon(Icons.swap_horiz),
-            tooltip: 'Switch to T&P Dashboard',
-          ),
+          if (canSwitchToTp)
+            IconButton(
+              onPressed: () => _openAndRefresh(const TpDashboardScreen()),
+              icon: const Icon(Icons.swap_horiz),
+              tooltip: 'Switch to T&P Dashboard',
+            ),
           IconButton(
             onPressed: _loadDashboard,
             icon: const Icon(Icons.refresh),
@@ -206,79 +216,91 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
       );
     }
 
+    final effectiveStage = _currentProfile?.role == AppRole.tpOfficer
+        ? ApprovalReviewStage.tpAdmin
+        : ApprovalReviewStage.faculty;
+
     final statItems = [
       DashboardStatItem(
         title: 'Pending Approvals',
         value: statistics.pendingApprovals,
         icon: Icons.pending_actions,
-        onTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => const ApprovalListScreen(
-                title: 'Pending Approvals',
-                stage: ApprovalReviewStage.faculty,
-                initialStatus: ApprovalStatus.pending,
-              ),
-            ),
-          ).then((_) => _loadDashboard());
-        },
+        accentColor: Colors.orange.shade700,
+        onTap: () => _openAndRefresh(
+          ApprovalListScreen(
+            title: 'Pending Approvals',
+            stage: effectiveStage,
+            initialStatus: ApprovalStatus.pending,
+          ),
+        ),
+      ),
+      DashboardStatItem(
+        title: 'Ongoing Internships',
+        value: statistics.ongoingInternships,
+        icon: Icons.work_history_outlined,
+        accentColor: Colors.blue.shade700,
+        onTap: () => _openAndRefresh(
+          const StudentMonitoringScreen(initialStatusFilter: 'ongoing'),
+        ),
+      ),
+      DashboardStatItem(
+        title: 'Completed Internships',
+        value: statistics.completedInternships,
+        icon: Icons.task_alt,
+        accentColor: Colors.teal.shade700,
+        onTap: () => _openAndRefresh(
+          const StudentMonitoringScreen(initialStatusFilter: 'completed'),
+        ),
       ),
       DashboardStatItem(
         title: 'Approved Internships',
         value: statistics.approvedInternships,
         icon: Icons.check_circle_outline,
-        onTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => const ApprovalListScreen(
-                title: 'Approved Internships',
-                stage: ApprovalReviewStage.faculty,
-                initialStatus: ApprovalStatus.approved,
-              ),
-            ),
-          ).then((_) => _loadDashboard());
-        },
+        accentColor: Colors.green.shade700,
+        onTap: () => _openAndRefresh(
+          ApprovalListScreen(
+            title: 'Approved Internships',
+            stage: effectiveStage,
+            initialStatus: ApprovalStatus.approved,
+          ),
+        ),
       ),
       DashboardStatItem(
         title: 'Rejected Applications',
         value: statistics.rejectedApplications,
         icon: Icons.cancel_outlined,
-        onTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => const ApprovalListScreen(
-                title: 'Rejected Applications',
-                stage: ApprovalReviewStage.faculty,
-                initialStatus: ApprovalStatus.rejected,
-              ),
-            ),
-          ).then((_) => _loadDashboard());
-        },
+        accentColor: Colors.red.shade700,
+        onTap: () => _openAndRefresh(
+          ApprovalListScreen(
+            title: 'Rejected Applications',
+            stage: effectiveStage,
+            initialStatus: ApprovalStatus.rejected,
+          ),
+        ),
       ),
       DashboardStatItem(
         title: 'Students Requiring Review',
         value: statistics.studentsRequiringReview,
         icon: Icons.person_search,
-        onTap: () {
-          Navigator.push(
-            context,
-            MaterialPageRoute(
-              builder: (_) => const StudentMonitoringScreen(
-                initialPendingApprovalsOnly: true,
-              ),
-            ),
-          ).then((_) => _loadDashboard());
-        },
+        accentColor: Colors.indigo.shade700,
+        onTap: () => _openAndRefresh(
+          const StudentMonitoringScreen(initialPendingApprovalsOnly: true),
+        ),
       ),
     ];
 
+    final scopeText = _currentProfile?.role == AppRole.tpOfficer ||
+            _currentProfile?.role == AppRole.admin
+        ? 'All departments • Full institution view'
+        : (_currentProfile?.department != null &&
+                  _currentProfile!.department!.trim().isNotEmpty
+              ? 'Department: ${_currentProfile!.department} & Assigned Mentees'
+              : 'Assigned Mentorship Scope');
+
     return LayoutBuilder(
       builder: (context, constraints) {
-        final crossAxisCount = constraints.maxWidth >= 900
-            ? 4
+        final crossAxisCount = constraints.maxWidth >= 960
+            ? 3
             : constraints.maxWidth >= 600
             ? 2
             : 1;
@@ -288,11 +310,59 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              Text(
-                'Overview',
-                style: Theme.of(context).textTheme.headlineSmall
-                    ?.copyWith(fontWeight: FontWeight.bold),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Overview',
+                          style: Theme.of(context).textTheme.headlineSmall
+                              ?.copyWith(fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          scopeText,
+                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Colors.grey.shade600,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (statistics.totalInternships > 0)
+                    Chip(
+                      avatar: const Icon(Icons.folder_shared_outlined, size: 16),
+                      label: Text('${statistics.totalInternships} Records'),
+                    ),
+                ],
               ),
+
+              if (statistics.totalInternships == 0) ...[
+                const SizedBox(height: 12),
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.info_outline,
+                          color: Theme.of(context).colorScheme.primary,
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Text(
+                            'No student internship records are currently available in your scope.',
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
 
               const SizedBox(height: 16),
 
@@ -303,12 +373,14 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
                 crossAxisCount: crossAxisCount,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
-                childAspectRatio: 1.6,
+                childAspectRatio: crossAxisCount == 1 ? 2.4 : 1.75,
                 children: statItems
                     .map(
                       (item) => DashboardStatCard(
                         title: item.title,
                         value: item.value,
+                        icon: item.icon,
+                        accentColor: item.accentColor,
                         onTap: item.onTap,
                       ),
                     )
@@ -336,19 +408,12 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
                             .getCurrentUserProfile();
                         if (!context.mounted) return;
                         if (profile?.role == AppRole.tpOfficer) {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const TpApprovalDashboardScreen(),
-                            ),
+                          await _openAndRefresh(
+                            const TpApprovalDashboardScreen(),
                           );
                         } else {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) =>
-                                  const FacultyApprovalDashboardScreen(),
-                            ),
+                          await _openAndRefresh(
+                            const FacultyApprovalDashboardScreen(),
                           );
                         }
                       },
@@ -361,13 +426,8 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
                     child: DashboardActionButton(
                       label: 'Student Monitoring',
                       icon: Icons.people_outline,
-                      onPressed: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => const StudentMonitoringScreen(),
-                          ),
-                        );
-                      },
+                      onPressed: () =>
+                          _openAndRefresh(const StudentMonitoringScreen()),
                     ),
                   ),
                 ],
@@ -378,14 +438,8 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
               DashboardActionButton(
                 label: 'Reports & Analytics',
                 icon: Icons.bar_chart,
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (_) => const FacultyReportsScreen(),
-                    ),
-                  );
-                },
+                onPressed: () =>
+                    _openAndRefresh(const FacultyReportsScreen()),
               ),
             ],
           ),

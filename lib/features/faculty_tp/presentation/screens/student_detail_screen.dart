@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/auth/auth_service.dart';
 import '../../../../services/notification_service.dart';
 import '../../../geo_progress/models/geo_progress_log.dart';
 import '../../../geo_progress/services/geo_progress_service.dart';
+import '../../../internship/models/internship.dart';
 import '../../../itr/data/services/itr_service.dart';
 import '../../data/models/student_monitoring_detail.dart';
 import '../../data/repositories/student_monitoring_repository_factory.dart';
@@ -35,6 +37,7 @@ class _StudentDetailScreenState extends State<StudentDetailScreen>
   StudentMonitoringDetail? _detail;
   bool _isLoading = true;
   String? _error;
+  final Set<String> _verifyingDocIds = {};
 
   @override
   void initState() {
@@ -149,9 +152,33 @@ class _StudentDetailScreenState extends State<StudentDetailScreen>
               },
               child: const Text('Copy Link'),
             ),
-            FilledButton(
+            FilledButton.icon(
+              icon: const Icon(Icons.open_in_new, size: 16),
+              label: const Text('Open File'),
+              onPressed: () async {
+                final uri = Uri.tryParse(url);
+                Navigator.pop(ctx);
+                if (uri != null &&
+                    await launchUrl(
+                      uri,
+                      mode: LaunchMode.externalApplication,
+                    )) {
+                  return;
+                }
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Could not launch external viewer. Use Copy Link instead.',
+                      ),
+                    ),
+                  );
+                }
+              },
+            ),
+            TextButton(
               onPressed: () => Navigator.pop(ctx),
-              child: const Text('Done'),
+              child: const Text('Close'),
             ),
           ],
         ),
@@ -456,7 +483,291 @@ class _StudentDetailScreenState extends State<StudentDetailScreen>
             ),
           ),
         ),
+
+        const SizedBox(height: 16),
+
+        _buildLifecycleTimelineCard(detail),
       ],
+    );
+  }
+
+  Widget _buildLifecycleTimelineCard(StudentMonitoringDetail detail) {
+    final reviews = [...detail.approvalReviews]
+      ..sort((a, b) {
+        final bd = b.createdAt ?? DateTime(1970);
+        final ad = a.createdAt ?? DateTime(1970);
+        return bd.compareTo(ad);
+      });
+
+    final facultyReview = reviews
+        .where((r) => r.reviewStage.toLowerCase() == 'faculty')
+        .firstOrNull;
+    final tpReview = reviews
+        .where((r) => r.reviewStage.toLowerCase() == 'tp_admin')
+        .firstOrNull;
+
+    final rawInternshipStatus = (detail.internshipStatus ?? '').toLowerCase();
+    final bool hasInternship = detail.internshipId != null;
+
+    // Document Verification aggregate from real uploaded documents
+    final docs = detail.documents;
+    final approvedDocs = docs
+        .where(
+          (d) =>
+              d.facultyStatus.toLowerCase() == 'approved' ||
+              d.facultyStatus.toLowerCase() == 'verified',
+        )
+        .length;
+    final rejectedDocs = docs
+        .where((d) => d.facultyStatus.toLowerCase() == 'rejected')
+        .length;
+    final pendingDocs = docs
+        .where((d) => d.facultyStatus.toLowerCase() == 'pending')
+        .length;
+
+    DateTime? latestDocVerifiedAt;
+    for (final d in docs) {
+      if (d.facultyVerifiedAt != null &&
+          (latestDocVerifiedAt == null ||
+              d.facultyVerifiedAt!.isAfter(latestDocVerifiedAt))) {
+        latestDocVerifiedAt = d.facultyVerifiedAt;
+      }
+    }
+
+    String docStageStatus = 'No documents uploaded';
+    bool docCompleted = false;
+    bool docIssue = false;
+    String? docRemarks;
+    if (docs.isNotEmpty) {
+      if (rejectedDocs > 0) {
+        docStageStatus = '$rejectedDocs rejected, $approvedDocs verified';
+        docIssue = true;
+      } else if (pendingDocs > 0) {
+        docStageStatus = '$pendingDocs pending verification ($approvedDocs/${docs.length} verified)';
+      } else {
+        docStageStatus = 'All ${docs.length} document(s) verified';
+        docCompleted = true;
+      }
+      docRemarks = docs.map((d) => d.fileName).take(3).join(', ');
+    }
+
+    final facultyStatus = facultyReview?.status.toLowerCase();
+    final facultyDone =
+        facultyStatus == 'approved' ||
+        rawInternshipStatus == 'approved' ||
+        rawInternshipStatus == 'active' ||
+        rawInternshipStatus == 'completed';
+    final facultyRejected = facultyStatus == 'rejected' ||
+        (facultyReview == null && rawInternshipStatus == 'rejected');
+
+    final tpStatus = tpReview?.status.toLowerCase();
+    final tpDone = tpStatus == 'approved';
+    final tpRejected = tpStatus == 'rejected';
+
+    final commenced =
+        detail.startDate != null ||
+        rawInternshipStatus == 'active' ||
+        rawInternshipStatus == 'completed';
+    final completed = rawInternshipStatus == 'completed';
+
+    final stages = <_TimelineStageData>[
+      _TimelineStageData(
+        title: 'Internship Application Submitted',
+        statusLabel: hasInternship ? 'Submitted' : 'Not Submitted',
+        date: detail.internshipCreatedAt,
+        remarks: detail.internshipTitle != null
+            ? '${detail.internshipTitle}${detail.companyName != null ? ' • ${detail.companyName}' : ''}'
+            : null,
+        isCompleted: hasInternship,
+      ),
+      _TimelineStageData(
+        title: 'Faculty Verification & Approval',
+        statusLabel: facultyReview != null
+            ? facultyReview.status.toUpperCase()
+            : (facultyDone
+                  ? 'APPROVED'
+                  : (facultyRejected ? 'REJECTED' : 'PENDING')),
+        date: facultyReview?.createdAt,
+        remarks: [
+          if (facultyReview?.reviewerName != null)
+            'Reviewer: ${facultyReview!.reviewerName}',
+          if (facultyReview?.remarks != null &&
+              facultyReview!.remarks!.trim().isNotEmpty)
+            facultyReview.remarks!,
+        ].join(' • '),
+        isCompleted: facultyDone,
+        isRejected: facultyRejected,
+      ),
+      _TimelineStageData(
+        title: 'T&P Approval',
+        statusLabel: tpReview != null
+            ? tpReview.status.toUpperCase()
+            : (facultyDone ? 'PENDING' : 'AWAITING FACULTY'),
+        date: tpReview?.createdAt,
+        remarks: [
+          if (tpReview?.reviewerName != null)
+            'Reviewer: ${tpReview!.reviewerName}',
+          if (tpReview?.remarks != null &&
+              tpReview!.remarks!.trim().isNotEmpty)
+            tpReview.remarks!,
+        ].join(' • '),
+        isCompleted: tpDone,
+        isRejected: tpRejected,
+      ),
+      _TimelineStageData(
+        title: 'Internship Commencement',
+        statusLabel: detail.startDate != null
+            ? (rawInternshipStatus == 'completed' ||
+                      rawInternshipStatus == 'active'
+                  ? 'Commenced'
+                  : 'Scheduled')
+            : (commenced ? 'Active' : 'Pending Start Date'),
+        date: detail.startDate,
+        remarks: detail.internshipMode != null
+            ? 'Mode: ${detail.internshipMode}'
+            : null,
+        isCompleted: commenced,
+      ),
+      _TimelineStageData(
+        title: 'Document Verification',
+        statusLabel: docStageStatus,
+        date: latestDocVerifiedAt,
+        remarks: docRemarks,
+        isCompleted: docCompleted,
+        isRejected: docIssue,
+      ),
+      _TimelineStageData(
+        title: 'Progress Submission Status',
+        statusLabel:
+            '${detail.progress}% completed${detail.itrStatus != null ? ' • ITR: ${detail.itrStatus!.toUpperCase()}' : ''}',
+        date: detail.latestProgressAt ?? detail.itrSubmittedAt,
+        remarks: detail.itrRemarks,
+        isCompleted: detail.progress >= 100 || detail.itrStatus == 'approved',
+      ),
+      _TimelineStageData(
+        title: 'Internship Completion',
+        statusLabel: completed
+            ? 'Completed'
+            : (detail.hasCertificateUploaded
+                  ? 'Certificate Uploaded (${detail.certificateStatus ?? 'Pending'})'
+                  : 'In Progress'),
+        date: detail.endDate ??
+            (completed ? detail.certificateUpdatedAt ?? detail.certificateCreatedAt : null),
+        remarks: detail.hasCertificateUploaded
+            ? 'Completion certificate on file'
+            : null,
+        isCompleted: completed,
+      ),
+    ];
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _sectionHeader(Icons.timeline, 'Internship Lifecycle Timeline'),
+            const Divider(),
+            const SizedBox(height: 4),
+            for (var i = 0; i < stages.length; i++)
+              _buildTimelineStageTile(
+                stages[i],
+                isLast: i == stages.length - 1,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTimelineStageTile(
+    _TimelineStageData stage, {
+    required bool isLast,
+  }) {
+    final Color dotColor = stage.isRejected
+        ? Colors.red.shade700
+        : (stage.isCompleted ? Colors.green.shade700 : Colors.orange.shade700);
+    final IconData dotIcon = stage.isRejected
+        ? Icons.cancel
+        : (stage.isCompleted ? Icons.check_circle : Icons.radio_button_checked);
+
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 28,
+            child: Column(
+              children: [
+                Icon(dotIcon, size: 18, color: dotColor),
+                if (!isLast)
+                  Expanded(
+                    child: Container(
+                      width: 2,
+                      margin: const EdgeInsets.symmetric(vertical: 2),
+                      color: Colors.grey.shade300,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: isLast ? 0 : 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          stage.title,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      if (stage.date != null)
+                        Text(
+                          _formatDate(stage.date!),
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: Colors.grey.shade600,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    stage.statusLabel,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: dotColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (stage.remarks != null && stage.remarks!.trim().isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        stage.remarks!,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Colors.grey.shade700,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -1365,7 +1676,376 @@ class _StudentDetailScreenState extends State<StudentDetailScreen>
             ),
           ),
         ),
+        const SizedBox(height: 16),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _sectionHeader(
+                  Icons.folder_copy_outlined,
+                  'Submitted Internship Documents (${detail.documents.length})',
+                ),
+                const Divider(),
+                if (detail.documents.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Text(
+                      'No offer letters or supporting documents have been uploaded for this internship.',
+                      style: TextStyle(
+                        fontSize: 13,
+                        color: Colors.grey.shade600,
+                        fontStyle: FontStyle.italic,
+                      ),
+                    ),
+                  )
+                else
+                  ...detail.documents.map(_buildDetailDocumentTile),
+              ],
+            ),
+          ),
+        ),
       ],
+    );
+  }
+
+  Future<void> _verifyDetailDocument({
+    required String documentId,
+    required String status,
+    String? rejectionReason,
+    String? remarks,
+  }) async {
+    if (_verifyingDocIds.contains(documentId)) return;
+    setState(() => _verifyingDocIds.add(documentId));
+
+    try {
+      await _service.verifyStudentDocument(
+        documentId: documentId,
+        status: status,
+        rejectionReason: rejectionReason,
+        remarks: remarks,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            status == 'approved'
+                ? 'Document verified by Faculty successfully.'
+                : 'Document rejected by Faculty.',
+          ),
+          backgroundColor: status == 'approved' ? Colors.green : Colors.red,
+        ),
+      );
+      await _loadDetails();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to update document: $e'),
+          backgroundColor: Colors.red,
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _verifyingDocIds.remove(documentId));
+      }
+    }
+  }
+
+  void _showDetailApproveDialog(InternshipDocument doc) {
+    final remarksController = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Faculty Document Verification'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Approve document: ${doc.fileName}?'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: remarksController,
+              decoration: const InputDecoration(
+                labelText: 'Faculty Remarks (Optional)',
+                hintText: 'Add any verification comments...',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 2,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.green),
+            onPressed: () {
+              final remarks = remarksController.text.trim();
+              Navigator.pop(ctx);
+              _verifyDetailDocument(
+                documentId: doc.id,
+                status: 'approved',
+                remarks: remarks.isEmpty ? null : remarks,
+              );
+            },
+            child: const Text('Confirm Approval'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showDetailRejectDialog(InternshipDocument doc) {
+    final reasonController = TextEditingController();
+    final remarksController = TextEditingController();
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Reject Student Document'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Reject document: ${doc.fileName}?'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: reasonController,
+              decoration: const InputDecoration(
+                labelText: 'Rejection Reason *',
+                hintText: 'Specify why this document is rejected...',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 2,
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: remarksController,
+              decoration: const InputDecoration(
+                labelText: 'Additional Remarks (Optional)',
+                border: OutlineInputBorder(),
+              ),
+              maxLines: 2,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () {
+              final reason = reasonController.text.trim();
+              if (reason.isEmpty) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Please provide a rejection reason.'),
+                  ),
+                );
+                return;
+              }
+              final remarks = remarksController.text.trim();
+              Navigator.pop(ctx);
+              _verifyDetailDocument(
+                documentId: doc.id,
+                status: 'rejected',
+                rejectionReason: reason,
+                remarks: remarks.isEmpty ? null : remarks,
+              );
+            },
+            child: const Text('Reject Document'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDetailDocumentTile(InternshipDocument doc) {
+    final facStatus = doc.facultyStatus.toLowerCase();
+    final Color facColor = facStatus == 'approved' || facStatus == 'verified'
+        ? Colors.green
+        : (facStatus == 'rejected' ? Colors.red : Colors.orange);
+    final isBusy = _verifyingDocIds.contains(doc.id);
+    final isAlreadyApproved =
+        facStatus == 'approved' || facStatus == 'verified';
+    final isAlreadyRejected = facStatus == 'rejected';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.grey.shade50,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.grey.shade300),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.description_outlined, size: 20, color: Colors.indigo),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      doc.fileName,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w600,
+                        fontSize: 13,
+                      ),
+                    ),
+                    Text(
+                      '${doc.docType.replaceAll('_', ' ').toUpperCase()} • Uploaded ${_formatDate(doc.createdAt)}',
+                      style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                icon: const Icon(Icons.open_in_new, size: 18),
+                tooltip: 'Preview Document',
+                onPressed: () {
+                  final directUrl = doc.fileUrl;
+                  if (directUrl != null &&
+                      directUrl.isNotEmpty &&
+                      (directUrl.startsWith('http://') ||
+                          directUrl.startsWith('https://'))) {
+                    final uri = Uri.tryParse(directUrl);
+                    if (uri != null) {
+                      launchUrl(uri, mode: LaunchMode.externalApplication);
+                      return;
+                    }
+                  }
+                  _openFileUrl(
+                    bucket: 'internship-docs',
+                    path: doc.filePath,
+                    fileTitle: doc.fileName,
+                  );
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Text(
+                'Faculty Status: ',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.grey.shade800,
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: facColor.withAlpha(26),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  doc.facultyStatus.toUpperCase(),
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                    color: facColor,
+                  ),
+                ),
+              ),
+              if (doc.facultyVerifiedByName != null) ...[
+                const SizedBox(width: 6),
+                Text(
+                  'by ${doc.facultyVerifiedByName}',
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                ),
+              ],
+              if (doc.facultyVerifiedAt != null) ...[
+                const SizedBox(width: 6),
+                Text(
+                  'on ${_formatDate(doc.facultyVerifiedAt!)}',
+                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                ),
+              ],
+            ],
+          ),
+          if (doc.facultyRejectionReason != null &&
+              doc.facultyRejectionReason!.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Text(
+                'Rejection Reason: ${doc.facultyRejectionReason}',
+                style: const TextStyle(fontSize: 11, color: Colors.red),
+              ),
+            ),
+          if (doc.facultyRemarks != null && doc.facultyRemarks!.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(
+                'Remarks: ${doc.facultyRemarks}',
+                style: TextStyle(
+                  fontSize: 11,
+                  color: Colors.grey.shade700,
+                  fontStyle: FontStyle.italic,
+                ),
+              ),
+            ),
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: Colors.red,
+                  side: BorderSide(
+                    color: (isBusy || isAlreadyRejected)
+                        ? Colors.grey.shade400
+                        : Colors.red,
+                  ),
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: (isBusy || isAlreadyRejected)
+                    ? null
+                    : () => _showDetailRejectDialog(doc),
+                icon: const Icon(Icons.close, size: 14),
+                label: Text(
+                  isAlreadyRejected ? 'Rejected' : 'Reject',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+              const SizedBox(width: 8),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.green,
+                  visualDensity: VisualDensity.compact,
+                ),
+                onPressed: (isBusy || isAlreadyApproved)
+                    ? null
+                    : () => _showDetailApproveDialog(doc),
+                icon: isBusy
+                    ? const SizedBox(
+                        width: 12,
+                        height: 12,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Colors.white,
+                        ),
+                      )
+                    : const Icon(Icons.check, size: 14),
+                label: Text(
+                  isAlreadyApproved ? 'Verified' : 'Approve',
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -1547,4 +2227,22 @@ class _StudentDetailScreenState extends State<StudentDetailScreen>
   String _formatDate(DateTime dt) {
     return '${dt.day.toString().padLeft(2, '0')}/${dt.month.toString().padLeft(2, '0')}/${dt.year}';
   }
+}
+
+class _TimelineStageData {
+  final String title;
+  final String statusLabel;
+  final DateTime? date;
+  final String? remarks;
+  final bool isCompleted;
+  final bool isRejected;
+
+  const _TimelineStageData({
+    required this.title,
+    required this.statusLabel,
+    this.date,
+    this.remarks,
+    this.isCompleted = false,
+    this.isRejected = false,
+  });
 }

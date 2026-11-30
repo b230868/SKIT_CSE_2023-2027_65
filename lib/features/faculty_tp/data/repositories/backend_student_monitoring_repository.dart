@@ -103,11 +103,20 @@ class BackendStudentMonitoringRepository
                 reviewStage: rm['reviewStage']?.toString() ?? 'faculty',
                 status: rm['status']?.toString() ?? 'pending',
                 remarks: rm['remarks']?.toString(),
+                reviewerName: rm['reviewerName']?.toString(),
                 createdAt: rm['createdAt'] != null
                     ? DateTime.tryParse(rm['createdAt'].toString())
                     : null,
               );
             })
+            .toList();
+
+        final rawDocs = map['documents'] is List
+            ? map['documents'] as List
+            : const [];
+        final documents = rawDocs
+            .whereType<Map>()
+            .map((d) => InternshipDocument.fromMap(Map<String, dynamic>.from(d)))
             .toList();
 
         return StudentMonitoringDetail(
@@ -122,6 +131,13 @@ class BackendStudentMonitoringRepository
           phone: map['phone'] as String?,
           address: map['address'] as String?,
           avatarUrl: map['avatarUrl'] as String?,
+          isActive: map['isActive'] as bool? ?? true,
+          profileCreatedAt: map['profileCreatedAt'] != null
+              ? DateTime.tryParse(map['profileCreatedAt'].toString())
+              : null,
+          profileUpdatedAt: map['profileUpdatedAt'] != null
+              ? DateTime.tryParse(map['profileUpdatedAt'].toString())
+              : null,
           internshipId: map['internshipId'] as String? ?? internshipId,
           internshipTitle: map['internshipTitle'] as String?,
           companyName: map['companyName'] as String?,
@@ -132,8 +148,14 @@ class BackendStudentMonitoringRepository
           endDate: map['endDate'] != null
               ? DateTime.tryParse(map['endDate'].toString())
               : null,
+          internshipCreatedAt: map['internshipCreatedAt'] != null
+              ? DateTime.tryParse(map['internshipCreatedAt'].toString())
+              : null,
           internshipStatus: map['internshipStatus'] as String?,
           progress: map['progress'] as int? ?? 0,
+          latestProgressAt: map['latestProgressAt'] != null
+              ? DateTime.tryParse(map['latestProgressAt'].toString())
+              : null,
           description: map['description'] as String?,
           industryName: map['industryName'] as String?,
           industryAddress: map['industryAddress'] as String?,
@@ -165,6 +187,13 @@ class BackendStudentMonitoringRepository
           certificateId: map['certificateId'] as String?,
           certificateFilePath: map['certificateFilePath'] as String?,
           certificateStatus: map['certificateStatus'] as String?,
+          certificateCreatedAt: map['certificateCreatedAt'] != null
+              ? DateTime.tryParse(map['certificateCreatedAt'].toString())
+              : null,
+          certificateUpdatedAt: map['certificateUpdatedAt'] != null
+              ? DateTime.tryParse(map['certificateUpdatedAt'].toString())
+              : null,
+          documents: documents,
           approvalReviews: approvalReviews,
         );
       }
