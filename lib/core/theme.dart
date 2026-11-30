@@ -7,7 +7,27 @@ class AppTheme {
   static const Color paper = Color(0xFFF8FAFC);
   static const Color slateBorder = Color(0xFFE2E8F0);
   static const Color slateMuted = Color(0xFF64748B);
+  static const Color textPrimary = Color(0xFF0F172A);
   static const Color cardBg = Colors.white;
+
+  // Semantic Status Tokens
+  static const Color statusSuccess = Color(0xFF15803D);
+  static const Color statusSuccessBg = Color(0xFFDCFCE7);
+  static const Color statusWarning = Color(0xFFB45309);
+  static const Color statusWarningBg = Color(0xFFFEF3C7);
+  static const Color statusInfo = Color(0xFF1D4ED8);
+  static const Color statusInfoBg = Color(0xFFDBEAFE);
+  static const Color statusError = Color(0xFFDC2626);
+  static const Color statusErrorBg = Color(0xFFFEE2E2);
+  static const Color statusNeutral = Color(0xFF475569);
+  static const Color statusNeutralBg = Color(0xFFF1F5F9);
+
+  // Standard Geometry Tokens
+  static const double cardRadius = 14.0;
+  static const double inputRadius = 10.0;
+  static const double buttonRadius = 10.0;
+  static const double dialogRadius = 16.0;
+  static const double buttonHeight = 48.0;
 
   static ThemeData get light {
     final scheme = ColorScheme.fromSeed(
@@ -154,6 +174,20 @@ class AppTheme {
         backgroundColor: saffron,
         foregroundColor: ink,
         elevation: 2,
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        elevation: 6,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(dialogRadius),
+          side: const BorderSide(color: slateBorder),
+        ),
+        titleTextStyle: const TextStyle(
+          color: ink,
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+        ),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: Colors.white,

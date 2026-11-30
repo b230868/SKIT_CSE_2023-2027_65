@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/auth/auth_service.dart';
+import '../../../../core/widgets/app_search_bar.dart';
 import '../../../internship/models/internship.dart';
 import '../../data/models/student_monitoring_item.dart';
 import '../../data/repositories/student_monitoring_repository_factory.dart';
@@ -325,24 +326,12 @@ class _StudentMonitoringScreenState
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-          child: TextField(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+          child: AppSearchBar(
             controller: _searchController,
-            decoration: InputDecoration(
-              hintText: 'Search by student name, email, or roll no...',
-              prefixIcon: const Icon(Icons.search),
-              suffixIcon: _searchQuery.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        _searchController.clear();
-                        setState(() => _searchQuery = '');
-                      },
-                    ),
-            ),
-            onChanged: (value) =>
-                setState(() => _searchQuery = value.trim()),
+            hintText: 'Search by student name, email, or roll no...',
+            onChanged: (value) => setState(() => _searchQuery = value.trim()),
+            onClear: () => setState(() => _searchQuery = ''),
           ),
         ),
         Padding(
