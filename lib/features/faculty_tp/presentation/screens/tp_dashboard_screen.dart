@@ -15,15 +15,16 @@ import '../../../placement/presentation/screens/tp_noc_management_screen.dart';
 import '../../../placement/presentation/screens/tp_notice_editor_screen.dart';
 import '../../../placement/presentation/screens/tp_notices_screen.dart';
 import '../../../placement/presentation/screens/tp_queries_faqs_screen.dart';
+import '../../../../core/widgets/empty_state_widget.dart';
+import '../../../../core/widgets/kpi_metric_card.dart';
+import 'faculty_dashboard_screen.dart';
+import 'student_monitoring_screen.dart';
 import '../../data/models/dashboard_stat_item.dart';
 import '../../data/repositories/faculty_dashboard_repository_factory.dart';
 import '../../data/services/faculty_dashboard_service.dart';
 import '../../domain/entities/dashboard_statistics.dart';
 import '../widgets/dashboard_action_button.dart';
-import '../widgets/dashboard_stat_card.dart';
 import 'company_assignment_screen.dart';
-import 'faculty_dashboard_screen.dart';
-import 'student_monitoring_screen.dart';
 
 class TpDashboardScreen extends StatefulWidget {
   const TpDashboardScreen({super.key});
@@ -157,45 +158,25 @@ class _TpDashboardScreenState extends State<TpDashboardScreen> {
     final error = _error;
     if (error != null) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24.0),
-              child: Text(
-                error,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyLarge,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                ElevatedButton(
-                  onPressed: _loadDashboard,
-                  child: const Text('Retry'),
-                ),
-                if (error.contains('sign in')) ...[
-                  const SizedBox(width: 12),
-                  FilledButton(
-                    onPressed: () => AuthService.showAuthDialog(
-                      context,
-                      onSessionChanged: _loadDashboard,
-                    ),
-                    child: const Text('Sign In'),
-                  ),
-                ],
-              ],
-            ),
-          ],
+        child: EmptyStateWidget(
+          title: 'Unable to Load Dashboard',
+          message: error,
+          icon: Icons.error_outline,
+          onRetry: _loadDashboard,
         ),
       );
     }
 
     final statistics = _statistics;
     if (statistics == null) {
-      return const Center(child: Text('No dashboard data available'));
+      return Center(
+        child: EmptyStateWidget(
+          title: 'No Data Available',
+          message: 'No dashboard statistics are currently available.',
+          icon: Icons.dashboard_outlined,
+          onRetry: _loadDashboard,
+        ),
+      );
     }
 
     final placementItems = [
@@ -444,9 +425,10 @@ class _TpDashboardScreenState extends State<TpDashboardScreen> {
                 childAspectRatio: constraints.maxWidth >= 600 ? 1.7 : 1.35,
                 children: placementItems
                     .map(
-                      (item) => DashboardStatCard(
+                      (item) => KpiMetricCard(
                         title: item.title,
-                        value: item.value,
+                        value: item.value.toString(),
+                        icon: item.icon,
                         onTap: item.onTap,
                       ),
                     )
@@ -597,9 +579,10 @@ class _TpDashboardScreenState extends State<TpDashboardScreen> {
                 childAspectRatio: constraints.maxWidth >= 600 ? 1.7 : 1.35,
                 children: approvalItems
                     .map(
-                      (item) => DashboardStatCard(
+                      (item) => KpiMetricCard(
                         title: item.title,
-                        value: item.value,
+                        value: item.value.toString(),
+                        icon: item.icon,
                         onTap: item.onTap,
                       ),
                     )

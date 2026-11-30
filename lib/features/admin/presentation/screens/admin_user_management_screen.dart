@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/config/role_config.dart';
 import '../../../../core/theme.dart';
 import '../../../../core/utils.dart';
+import '../../../../core/widgets/app_search_bar.dart';
 import '../../../../core/widgets/empty_state_widget.dart';
 import '../../../../core/widgets/status_chip.dart';
 
@@ -114,23 +115,11 @@ class _AdminUserManagementScreenState extends State<AdminUserManagementScreen> {
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
             child: Column(
               children: [
-                TextField(
+                AppSearchBar(
                   controller: _searchController,
-                  decoration: InputDecoration(
-                    hintText: 'Search by name, email, branch or roll number...',
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: _searchController.text.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear, size: 18),
-                            onPressed: () => _searchController.clear(),
-                          )
-                        : null,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                  ),
+                  hintText: 'Search by name, email, branch or roll number...',
+                  onChanged: (_) => setState(() {}),
+                  onClear: () => setState(() {}),
                 ),
                 const SizedBox(height: 10),
                 SingleChildScrollView(

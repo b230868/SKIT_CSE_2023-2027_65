@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/auth/auth_service.dart';
+import '../../../../core/widgets/empty_state_widget.dart';
+import '../../../../core/widgets/kpi_metric_card.dart';
 import '../../data/repositories/faculty_report_repository_factory.dart';
 import '../../data/services/faculty_report_service.dart';
 import '../../domain/entities/faculty_report_data.dart';
@@ -65,14 +67,12 @@ class _FacultyReportsScreenState extends State<FacultyReportsScreen> {
   }
 
   Widget _statTile(String title, String value, IconData icon) {
-    return Card(
-      child: ListTile(
-        leading: Icon(icon),
-        title: Text(title),
-        trailing: Text(
-          value,
-          style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-        ),
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: KpiMetricCard(
+        title: title,
+        value: value,
+        icon: icon,
       ),
     );
   }
@@ -122,45 +122,24 @@ class _FacultyReportsScreenState extends State<FacultyReportsScreen> {
 
     if (_error != null) {
       return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24.0),
-              child: Text(
-                _error!,
-                textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.bodyLarge,
-              ),
-            ),
-            const SizedBox(height: 16),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                ElevatedButton(
-                  onPressed: _loadReport,
-                  child: const Text('Retry'),
-                ),
-                if (_error!.contains('sign in')) ...[
-                  const SizedBox(width: 12),
-                  FilledButton(
-                    onPressed: () => AuthService.showAuthDialog(
-                      context,
-                      onSessionChanged: _loadReport,
-                    ),
-                    child: const Text('Sign In'),
-                  ),
-                ],
-              ],
-            ),
-          ],
+        child: EmptyStateWidget(
+          title: 'Unable to Load Reports',
+          message: _error!,
+          icon: Icons.error_outline,
+          onRetry: _loadReport,
         ),
       );
     }
 
     final report = _report;
     if (report == null || report.totalInternships == 0) {
-      return const Center(child: Text('No report data available'));
+      return const Center(
+        child: EmptyStateWidget(
+          title: 'No Report Data',
+          message: 'No internships or evaluations available for report generation.',
+          icon: Icons.bar_chart_outlined,
+        ),
+      );
     }
 
     return RefreshIndicator(

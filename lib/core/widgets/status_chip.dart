@@ -1,33 +1,79 @@
 import 'package:flutter/material.dart';
 
 import '../config/role_config.dart';
+import '../theme.dart';
 
 class StatusChip extends StatelessWidget {
   final String status;
-  const StatusChip({super.key, required this.status});
+  final bool compact;
 
-  Color get _color {
-    final s = status.trim().toLowerCase();
+  const StatusChip({
+    super.key,
+    required this.status,
+    this.compact = false,
+  });
+
+  ({Color text, Color bg, Color border}) get _statusColors {
+    final s = status.trim().toLowerCase().replaceAll('-', '_');
     switch (s) {
+      // Success
       case 'approved':
       case 'verified':
-      case 'success':
-      case 'completed':
-        return const Color(0xFF15803D);
-      case 'rejected':
-      case 'failed':
-      case 'error':
-        return const Color(0xFFDC2626);
       case 'active':
+      case 'synced':
+      case 'completed':
+      case 'success':
+        return (
+          text: AppTheme.statusSuccess,
+          bg: AppTheme.statusSuccessBg,
+          border: const Color(0xFF86EFAC),
+        );
+
+      // Warning
+      case 'pending':
+      case 'under_review':
+      case 'in_review':
+      case 'under_evaluation':
+      case 'warning':
+        return (
+          text: AppTheme.statusWarning,
+          bg: AppTheme.statusWarningBg,
+          border: const Color(0xFFFDE68A),
+        );
+
+      // Information
+      case 'submitted':
+      case 'dispatched':
+      case 'processing':
       case 'in_progress':
       case 'issued':
-        return const Color(0xFF1D4ED8);
-      case 'warning':
-        return const Color(0xFFB45309);
-      case 'pending':
-      case 'submitted':
+        return (
+          text: AppTheme.statusInfo,
+          bg: AppTheme.statusInfoBg,
+          border: const Color(0xFFBFDBFE),
+        );
+
+      // Error
+      case 'rejected':
+      case 'changes_requested':
+      case 'failed':
+      case 'error':
+        return (
+          text: AppTheme.statusError,
+          bg: AppTheme.statusErrorBg,
+          border: const Color(0xFFFECACA),
+        );
+
+      // Neutral / Inactive
+      case 'draft':
+      case 'inactive':
+      case 'unassigned':
       default:
-        return const Color(0xFFC2410C);
+        return (
+          text: AppTheme.statusNeutral,
+          bg: AppTheme.statusNeutralBg,
+          border: const Color(0xFFCBD5E1),
+        );
     }
   }
 
@@ -36,24 +82,31 @@ class StatusChip extends StatelessWidget {
     final s = status.trim();
     final label = s.isEmpty
         ? 'Unknown'
-        : s.replaceAll('_', ' ').split(' ').map((w) {
+        : s.replaceAll('_', ' ').replaceAll('-', ' ').split(' ').map((w) {
             return w.isEmpty
                 ? ''
                 : w[0].toUpperCase() + w.substring(1).toLowerCase();
           }).join(' ');
 
+    final colors = _statusColors;
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 8 : 10,
+        vertical: compact ? 2 : 4,
+      ),
       decoration: BoxDecoration(
-        color: _color.withValues(alpha: 0.12),
+        color: colors.bg,
         borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: colors.border, width: 0.8),
       ),
       child: Text(
         label,
         style: TextStyle(
-          color: _color,
-          fontSize: 11,
+          color: colors.text,
+          fontSize: compact ? 10 : 11,
           fontWeight: FontWeight.w700,
+          letterSpacing: 0.1,
         ),
       ),
     );

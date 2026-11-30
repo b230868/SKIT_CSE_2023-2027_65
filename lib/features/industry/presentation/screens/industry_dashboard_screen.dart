@@ -1,6 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:prashikshan/core/theme.dart';
+import 'package:prashikshan/core/widgets/empty_state_widget.dart';
+import 'package:prashikshan/core/widgets/kpi_metric_card.dart';
+import 'package:prashikshan/screens/student/notification_screen.dart';
 import 'package:prashikshan/features/industry/data/models/industry_dashboard_data.dart';
 import 'package:prashikshan/features/industry/data/models/industry_internship_model.dart';
 import 'package:prashikshan/features/industry/data/services/industry_service.dart';
@@ -31,6 +35,7 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
   String? _error;
   IndustryDashboardData? _dashboardData;
   List<IndustryInternshipModel> _internships = [];
+  // ignore: unused_field
   int _unreadCount = 0;
 
   @override
@@ -95,6 +100,7 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
     }
   }
 
+  // ignore: unused_element
   Future<void> _showNotificationsDialog() async {
     await showDialog(
       context: context,
@@ -356,24 +362,17 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: AppTheme.paper,
       appBar: AppBar(
         title: const Text('Industry Dashboard'),
         centerTitle: false,
         actions: [
           IconButton(
-            icon: Badge(
-              isLabelVisible: _unreadCount > 0,
-              label: Text('$_unreadCount'),
-              child: const Icon(Icons.notifications_outlined),
-            ),
-            tooltip: 'Notifications',
-            onPressed: _showNotificationsDialog,
-          ),
-          IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: 'Refresh',
             onPressed: _loadData,
           ),
+          const NotificationBell(),
         ],
       ),
       body: _buildBody(),
@@ -387,24 +386,11 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
 
     if (_error != null) {
       return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.error_outline, size: 50, color: Colors.red),
-              const SizedBox(height: 16),
-              Text(
-                'Unable to load dashboard.\n\n$_error',
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-              FilledButton(
-                onPressed: _loadData,
-                child: const Text('Try Again'),
-              ),
-            ],
-          ),
+        child: EmptyStateWidget(
+          title: 'Unable to Load Dashboard',
+          message: _error!,
+          icon: Icons.error_outline,
+          onRetry: _loadData,
         ),
       );
     }
@@ -534,11 +520,10 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
           Row(
             children: [
               Expanded(
-                child: _DashboardCard(
+                child: KpiMetricCard(
                   title: 'Total Assigned',
                   value: data.totalInterns.toString(),
                   icon: Icons.groups_outlined,
-                  color: Colors.blueGrey,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -552,11 +537,11 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: _DashboardCard(
+                child: KpiMetricCard(
                   title: 'Active Interns',
                   value: data.activeInterns.toString(),
-                  icon: Icons.people,
-                  color: Colors.teal,
+                  icon: Icons.people_outline,
+                  color: AppTheme.ink,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -577,11 +562,11 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
           Row(
             children: [
               Expanded(
-                child: _DashboardCard(
+                child: KpiMetricCard(
                   title: 'Attendance Pending',
                   value: data.pendingAttendance.toString(),
                   icon: Icons.fact_check_outlined,
-                  color: Colors.orange,
+                  color: AppTheme.statusWarning,
                   onTap: () => _navigateToTabOrScreen(
                     2,
                     IndustryAttendanceScreen(service: _service),
@@ -590,11 +575,11 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: _DashboardCard(
+                child: KpiMetricCard(
                   title: 'Evaluations Due',
                   value: data.pendingEvaluations.toString(),
-                  icon: Icons.assignment_turned_in,
-                  color: Colors.indigo,
+                  icon: Icons.assignment_turned_in_outlined,
+                  color: AppTheme.saffron,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -615,11 +600,11 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
           Row(
             children: [
               Expanded(
-                child: _DashboardCard(
+                child: KpiMetricCard(
                   title: 'Certificates Pending',
                   value: data.pendingCertificates.toString(),
                   icon: Icons.workspace_premium_outlined,
-                  color: Colors.deepPurple,
+                  color: AppTheme.statusInfo,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -633,11 +618,11 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
               ),
               const SizedBox(width: 12),
               Expanded(
-                child: _DashboardCard(
+                child: KpiMetricCard(
                   title: 'Completed',
                   value: data.completedInternships.toString(),
-                  icon: Icons.check_circle,
-                  color: Colors.green,
+                  icon: Icons.check_circle_outline,
+                  color: AppTheme.statusSuccess,
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
@@ -677,8 +662,12 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
           if (_internships.isEmpty)
             const Card(
               child: Padding(
-                padding: EdgeInsets.all(32),
-                child: Center(child: Text('No active internships found.')),
+                padding: EdgeInsets.all(24),
+                child: EmptyStateWidget(
+                  title: 'No Active Internships',
+                  message: 'Assigned interns will appear here once verified by T&P administration.',
+                  icon: Icons.groups_outlined,
+                ),
               ),
             )
           else
@@ -723,6 +712,7 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
   }
 }
 
+// ignore: unused_element
 class _DashboardCard extends StatelessWidget {
   final String title;
   final String value;
@@ -735,6 +725,7 @@ class _DashboardCard extends StatelessWidget {
     required this.value,
     required this.icon,
     required this.color,
+    // ignore: unused_element_parameter
     this.onTap,
   });
 

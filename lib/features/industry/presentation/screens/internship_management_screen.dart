@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:prashikshan/core/widgets/status_chip.dart';
 import 'package:prashikshan/features/industry/data/models/industry_internship_model.dart';
 import 'package:prashikshan/features/industry/data/services/industry_service.dart';
 
@@ -116,51 +117,8 @@ class _InternshipManagementScreenState
     return list;
   }
 
-  String _formatStatus(String status) {
-    return status.replaceAll('_', ' ').toUpperCase();
-  }
-
-  Color _getStatusColor(String status) {
-    switch (status) {
-      case 'active':
-      case 'approved':
-      case 'verified':
-        return Colors.green;
-      case 'completed':
-        return Colors.blue;
-      case 'submitted':
-        return Colors.indigo;
-      case 'under_review':
-      case 'in_progress':
-        return Colors.orange;
-      case 'pending':
-      case 'draft':
-        return Colors.grey;
-      default:
-        return Colors.grey;
-    }
-  }
-
   Widget _statusChip(String status) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-      decoration: BoxDecoration(
-        color: _getStatusColor(status).withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: _getStatusColor(status).withValues(alpha: 0.4),
-          width: 0.8,
-        ),
-      ),
-      child: Text(
-        _formatStatus(status),
-        style: TextStyle(
-          fontSize: 10,
-          fontWeight: FontWeight.w600,
-          color: _getStatusColor(status),
-        ),
-      ),
-    );
+    return StatusChip(status: status, compact: true);
   }
 
   @override

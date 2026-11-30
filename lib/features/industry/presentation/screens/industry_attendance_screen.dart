@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../../../core/theme.dart';
+import '../../../../core/widgets/status_chip.dart';
 import '../../data/models/industry_attendance_model.dart';
 import '../../data/models/industry_dashboard_data.dart';
 import '../../data/models/industry_internship_model.dart';
@@ -351,15 +353,15 @@ class _IndustryAttendanceScreenState extends State<IndustryAttendanceScreen> {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: BoxDecoration(
-              color: Colors.amber.shade50,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: Colors.amber.shade400),
+              color: AppTheme.statusWarningBg,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: const Color(0xFFFDE68A)),
             ),
             child: Row(
               children: [
-                Icon(
+                const Icon(
                   Icons.warning_amber_rounded,
-                  color: Colors.amber.shade900,
+                  color: AppTheme.statusWarning,
                   size: 24,
                 ),
                 const SizedBox(width: 12),
@@ -367,11 +369,11 @@ class _IndustryAttendanceScreenState extends State<IndustryAttendanceScreen> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
+                      const Text(
                         'Company Assignment Pending',
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
-                          color: Colors.amber.shade900,
+                          color: AppTheme.statusWarning,
                           fontSize: 13,
                         ),
                       ),
@@ -639,35 +641,9 @@ class _IndustryAttendanceScreenState extends State<IndustryAttendanceScreen> {
                             fontWeight: FontWeight.w500,
                           ),
                         ),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: status == null
-                                ? Colors.grey.shade200
-                                : status == 'present'
-                                ? Colors.green.withAlpha(26)
-                                : status == 'absent'
-                                ? Colors.red.withAlpha(26)
-                                : Colors.orange.withAlpha(26),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            status == null ? 'UNMARKED' : status.toUpperCase(),
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.bold,
-                              color: status == null
-                                  ? Colors.grey.shade700
-                                  : status == 'present'
-                                  ? Colors.green
-                                  : status == 'absent'
-                                  ? Colors.red
-                                  : Colors.orange,
-                            ),
-                          ),
+                        StatusChip(
+                          status: status ?? 'unassigned',
+                          compact: true,
                         ),
                       ],
                     ),
@@ -739,7 +715,7 @@ class _IndustryAttendanceScreenState extends State<IndustryAttendanceScreen> {
                   child: _summaryChip(
                     'Total Days',
                     summary.totalDays.toString(),
-                    Colors.blueGrey,
+                    AppTheme.ink,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -747,7 +723,7 @@ class _IndustryAttendanceScreenState extends State<IndustryAttendanceScreen> {
                   child: _summaryChip(
                     'Present',
                     summary.presentDays.toString(),
-                    Colors.green,
+                    AppTheme.statusSuccess,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -755,7 +731,7 @@ class _IndustryAttendanceScreenState extends State<IndustryAttendanceScreen> {
                   child: _summaryChip(
                     'Absent',
                     summary.absentDays.toString(),
-                    Colors.red,
+                    AppTheme.statusError,
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -763,7 +739,7 @@ class _IndustryAttendanceScreenState extends State<IndustryAttendanceScreen> {
                   child: _summaryChip(
                     'Rate',
                     '${summary.attendancePercentage.toStringAsFixed(0)}%',
-                    Colors.teal,
+                    AppTheme.statusInfo,
                   ),
                 ),
               ],
