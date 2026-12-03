@@ -343,22 +343,14 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
 
-                childAspectRatio: crossAxisCount == 1 ? 2.4 : 1.75,
-
                 childAspectRatio: 1.4,
-
                 children: statItems
                     .map(
                       (item) => KpiMetricCard(
                         title: item.title,
-
-                        value: item.value,
-                        icon: item.icon,
-                        accentColor: item.accentColor,
-
                         value: item.value.toString(),
                         icon: item.icon,
-
+                        color: item.accentColor,
                         onTap: item.onTap,
                       ),
                     )

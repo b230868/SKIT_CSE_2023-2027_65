@@ -497,37 +497,12 @@ class _StudentMonitoringScreenState
     return Column(
       children: [
         Padding(
-
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-          child: TextField(
-            controller: _searchController,
-            decoration: InputDecoration(
-              hintText: 'Search by student name, roll no, email, or company...',
-              prefixIcon: const Icon(Icons.search),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              isDense: true,
-              suffixIcon: _searchQuery.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        _searchController.clear();
-                        setState(() => _searchQuery = '');
-                      },
-                    ),
-            ),
-            onChanged: (value) =>
-                setState(() => _searchQuery = value.trim()),
-
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
           child: AppSearchBar(
             controller: _searchController,
-            hintText: 'Search by student name, email, or roll no...',
+            hintText: 'Search by student name, roll no, email, or company...',
             onChanged: (value) => setState(() => _searchQuery = value.trim()),
             onClear: () => setState(() => _searchQuery = ''),
-
           ),
         ),
         Padding(
