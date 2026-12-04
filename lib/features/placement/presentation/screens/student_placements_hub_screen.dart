@@ -42,6 +42,10 @@ class _StudentPlacementsHubScreenState extends State<StudentPlacementsHubScreen>
   List<NocRequest> _nocs = [];
   bool _loading = true;
   String? _error;
+  String? _noticesError;
+  String? _queriesError;
+  String? _faqsError;
+  String? _nocsError;
 
   // Notice filters
   final _noticeSearchCtrl = TextEditingController();
@@ -80,32 +84,110 @@ class _StudentPlacementsHubScreenState extends State<StudentPlacementsHubScreen>
     setState(() {
       _loading = true;
       _error = null;
+      _noticesError = null;
+      _queriesError = null;
+      _faqsError = null;
+      _nocsError = null;
     });
-    try {
-      final results = await Future.wait([
-        _repo.getNotices(
-          studentView: true,
-          studentBranch: widget.user?.branch,
+
+    List<PlacementNotice> notices = [];
+    List<StudentQuery> queries = [];
+    List<TpFaq> faqs = [];
+    List<NocRequest> nocs = [];
+    String? noticesErr;
+    String? queriesErr;
+    String? faqsErr;
+    String? nocsErr;
+
+    await Future.wait([
+      _repo
+          .getNotices(studentView: true, studentBranch: widget.user?.branch)
+          .then((v) => notices = v)
+          .catchError((Object e) {
+            noticesErr = '$e';
+            return <PlacementNotice>[];
+          }),
+      _repo
+          .getQueries(tpView: false)
+          .then((v) => queries = v)
+          .catchError((Object e) {
+            queriesErr = '$e';
+            return <StudentQuery>[];
+          }),
+      _repo
+          .getFaqs(includeInactive: false)
+          .then((v) => faqs = v)
+          .catchError((Object e) {
+            faqsErr = '$e';
+            return <TpFaq>[];
+          }),
+      _repo
+          .getNocRequests(tpView: false)
+          .then((v) => nocs = v)
+          .catchError((Object e) {
+            nocsErr = '$e';
+            return <NocRequest>[];
+          }),
+    ]);
+
+    if (!mounted) return;
+    final allFailed = noticesErr != null &&
+        queriesErr != null &&
+        faqsErr != null &&
+        nocsErr != null;
+
+    setState(() {
+      _notices = notices;
+      _queries = queries;
+      _faqs = faqs;
+      _nocs = nocs;
+      _noticesError = noticesErr;
+      _queriesError = queriesErr;
+      _faqsError = faqsErr;
+      _nocsError = nocsErr;
+      _error = allFailed ? 'Unable to load placement feed: $noticesErr' : null;
+      _loading = false;
+    });
+  }
+
+  Widget _buildSectionErrorBanner(String message) {
+    return Card(
+      color: const Color(0xFFFEF2F2),
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    message,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF7F1D1D),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      padding: EdgeInsets.zero,
+                      minimumSize: const Size(60, 28),
+                    ),
+                    onPressed: _loadAll,
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: const Text('Retry'),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
-        _repo.getQueries(tpView: false),
-        _repo.getFaqs(includeInactive: false),
-        _repo.getNocRequests(tpView: false),
-      ]);
-      if (!mounted) return;
-      setState(() {
-        _notices = results[0] as List<PlacementNotice>;
-        _queries = results[1] as List<StudentQuery>;
-        _faqs = results[2] as List<TpFaq>;
-        _nocs = results[3] as List<NocRequest>;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = 'Unable to load placement feed: $e';
-        _loading = false;
-      });
-    }
+      ),
+    );
   }
 
   List<PlacementNotice> get _filteredNotices {
@@ -967,14 +1049,21 @@ class _StudentPlacementsHubScreenState extends State<StudentPlacementsHubScreen>
         ),
         const Divider(height: 1),
         Expanded(
-          child: items.isEmpty
-              ? const EmptyStateWidget(
-                  icon: Icons.campaign_outlined,
-                  title: 'No placement notices',
-                  message:
-                      'Relevant placement and internship opportunities for your branch will appear here.',
+          child: _noticesError != null
+              ? EmptyStateWidget(
+                  icon: Icons.error_outline,
+                  title: 'Could not load notices',
+                  message: _noticesError!,
+                  onRetry: _loadAll,
                 )
-              : RefreshIndicator(
+              : items.isEmpty
+                  ? const EmptyStateWidget(
+                      icon: Icons.campaign_outlined,
+                      title: 'No placement notices',
+                      message:
+                          'Relevant placement and internship opportunities for your branch will appear here.',
+                    )
+                  : RefreshIndicator(
                   onRefresh: _loadAll,
                   child: ListView.builder(
                     padding: const EdgeInsets.all(16),
@@ -1047,7 +1136,9 @@ class _StudentPlacementsHubScreenState extends State<StudentPlacementsHubScreen>
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 8),
-          if (_faqs.isEmpty)
+          if (_faqsError != null)
+            _buildSectionErrorBanner(_faqsError!)
+          else if (_faqs.isEmpty)
             const Card(
               child: Padding(
                 padding: EdgeInsets.all(16),
@@ -1097,7 +1188,9 @@ class _StudentPlacementsHubScreenState extends State<StudentPlacementsHubScreen>
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 8),
-          if (_queries.isEmpty)
+          if (_queriesError != null)
+            _buildSectionErrorBanner(_queriesError!)
+          else if (_queries.isEmpty)
             const Card(
               child: Padding(
                 padding: EdgeInsets.all(16),
@@ -1172,7 +1265,14 @@ class _StudentPlacementsHubScreenState extends State<StudentPlacementsHubScreen>
         icon: const Icon(Icons.add),
         label: const Text('Request NOC'),
       ),
-      body: _nocs.isEmpty
+      body: _nocsError != null
+          ? EmptyStateWidget(
+              icon: Icons.error_outline,
+              title: 'Could not load NOC requests',
+              message: _nocsError!,
+              onRetry: _loadAll,
+            )
+          : _nocs.isEmpty
           ? EmptyStateWidget(
               icon: Icons.assignment_turned_in_outlined,
               title: 'No NOC requests yet',

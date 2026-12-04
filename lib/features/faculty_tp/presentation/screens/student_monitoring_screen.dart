@@ -29,8 +29,7 @@ class StudentMonitoringScreen extends StatefulWidget {
       _StudentMonitoringScreenState();
 }
 
-class _StudentMonitoringScreenState
-    extends State<StudentMonitoringScreen> {
+class _StudentMonitoringScreenState extends State<StudentMonitoringScreen> {
   late final StudentMonitoringService _service;
 
   List<StudentMonitoringItem> _students = [];
@@ -81,8 +80,7 @@ class _StudentMonitoringScreenState
       } else if (e is UnauthorizedException ||
           (e is PostgrestException && e.code == '42501') ||
           e.toString().toLowerCase().contains('permission denied')) {
-        message =
-            'Your account does not have permission to access student monitoring data.';
+        message = 'Your account does not have permission to access student monitoring data.';
       } else {
         message = 'Unable to load student monitoring data';
       }
@@ -167,9 +165,8 @@ class _StudentMonitoringScreenState
       }
 
       if (_statusFilter != 'all') {
-        final iStatus =
-            (student.internshipStatus ?? student.applicationStatus)
-                .toLowerCase();
+        final iStatus = (student.internshipStatus ?? student.applicationStatus)
+            .toLowerCase();
         final aStatus = student.applicationStatus.toLowerCase();
         switch (_statusFilter) {
           case 'pending':
@@ -215,8 +212,9 @@ class _StudentMonitoringScreenState
         remarks: remarks,
       );
       if (!mounted) return;
-      final normalizedStatus =
-          (status == 'approved' || status == 'verified') ? 'approved' : 'rejected';
+      final normalizedStatus = (status == 'approved' || status == 'verified')
+          ? 'approved'
+          : 'rejected';
       final now = DateTime.now();
 
       ScaffoldMessenger.of(context).showSnackBar(
@@ -226,8 +224,9 @@ class _StudentMonitoringScreenState
                 ? 'Document verified by Faculty successfully.'
                 : 'Document rejected by Faculty.',
           ),
-          backgroundColor:
-              normalizedStatus == 'approved' ? Colors.green : Colors.red,
+          backgroundColor: normalizedStatus == 'approved'
+              ? Colors.green
+              : Colors.red,
         ),
       );
       setState(() {
@@ -242,8 +241,9 @@ class _StudentMonitoringScreenState
               return d.copyWith(
                 facultyStatus: normalizedStatus,
                 facultyRemarks: remarks,
-                facultyRejectionReason:
-                    normalizedStatus == 'rejected' ? rejectionReason : null,
+                facultyRejectionReason: normalizedStatus == 'rejected'
+                    ? rejectionReason
+                    : null,
                 facultyVerifiedAt: now,
               );
             }
@@ -422,9 +422,7 @@ class _StudentMonitoringScreenState
 
   Widget _buildBody() {
     if (_isLoading) {
-      return const Center(
-        child: CircularProgressIndicator(),
-      );
+      return const Center(child: CircularProgressIndicator());
     }
 
     if (_error != null) {
@@ -483,51 +481,26 @@ class _StudentMonitoringScreenState
     final companies = _availableCompanies;
     final selectedBranchValue =
         branches.any((b) => b.toLowerCase() == _selectedBranch.toLowerCase())
-            ? branches.firstWhere(
-                (b) => b.toLowerCase() == _selectedBranch.toLowerCase(),
-              )
-            : 'all';
+        ? branches.firstWhere(
+            (b) => b.toLowerCase() == _selectedBranch.toLowerCase(),
+          )
+        : 'all';
     final selectedCompanyValue =
         companies.any((c) => c.toLowerCase() == _selectedCompany.toLowerCase())
-            ? companies.firstWhere(
-                (c) => c.toLowerCase() == _selectedCompany.toLowerCase(),
-              )
-            : 'all';
+        ? companies.firstWhere(
+            (c) => c.toLowerCase() == _selectedCompany.toLowerCase(),
+          )
+        : 'all';
 
     return Column(
       children: [
         Padding(
-
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-          child: TextField(
-            controller: _searchController,
-            decoration: InputDecoration(
-              hintText: 'Search by student name, roll no, email, or company...',
-              prefixIcon: const Icon(Icons.search),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-              isDense: true,
-              suffixIcon: _searchQuery.isEmpty
-                  ? null
-                  : IconButton(
-                      icon: const Icon(Icons.clear),
-                      onPressed: () {
-                        _searchController.clear();
-                        setState(() => _searchQuery = '');
-                      },
-                    ),
-            ),
-            onChanged: (value) =>
-                setState(() => _searchQuery = value.trim()),
-
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
           child: AppSearchBar(
             controller: _searchController,
             hintText: 'Search by student name, email, or roll no...',
             onChanged: (value) => setState(() => _searchQuery = value.trim()),
             onClear: () => setState(() => _searchQuery = ''),
-
           ),
         ),
         Padding(
@@ -565,7 +538,10 @@ class _StudentMonitoringScreenState
                       value: 'completed',
                       child: Text('Completed'),
                     ),
-                    DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
+                    DropdownMenuItem(
+                      value: 'rejected',
+                      child: Text('Rejected'),
+                    ),
                   ],
                   onChanged: (val) {
                     if (val != null) setState(() => _statusFilter = val);
@@ -675,284 +651,322 @@ class _StudentMonitoringScreenState
               : RefreshIndicator(
                   onRefresh: _loadStudents,
                   child: ListView.builder(
-        padding: const EdgeInsets.all(16),
-        itemCount: filteredStudents.length,
-        itemBuilder: (context, index) {
-          final student = filteredStudents[index];
+                    padding: const EdgeInsets.all(16),
+                    itemCount: filteredStudents.length,
+                    itemBuilder: (context, index) {
+                      final student = filteredStudents[index];
 
-          return InkWell(
-            onTap: () => Navigator.of(context)
-                .push(
-                  MaterialPageRoute(
-                    builder: (_) => StudentDetailScreen(
-                      studentId: student.studentId,
-                      internshipId: student.internshipId,
-                      studentName: student.studentName,
-                    ),
-                  ),
-                )
-                .then((_) => _loadStudents()),
-            child: Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const CircleAvatar(
-                        child: Icon(Icons.person_outline),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              student.studentName,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16,
-                              ),
-                            ),
-                            Text(
-                              student.internshipTitle,
-                              style: TextStyle(
-                                fontSize: 13,
-                                color: Colors.grey.shade700,
-                              ),
-                            ),
-                            if (student.companyName != null)
-                              Text(
-                                student.companyName!,
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey.shade600,
+                      return InkWell(
+                        onTap: () => Navigator.of(context)
+                            .push(
+                              MaterialPageRoute(
+                                builder: (_) => StudentDetailScreen(
+                                  studentId: student.studentId,
+                                  internshipId: student.internshipId,
+                                  studentName: student.studentName,
                                 ),
                               ),
-                            if (student.department != null ||
-                                student.rollNumber != null ||
-                                student.studentEmail != null)
-                              Text(
-                                [
-                                  if (student.department != null &&
-                                      student.department!.isNotEmpty)
-                                    student.department!,
-                                  if (student.rollNumber != null &&
-                                      student.rollNumber!.isNotEmpty)
-                                    student.rollNumber!,
-                                  if (student.studentEmail != null &&
-                                      student.studentEmail!.isNotEmpty)
-                                    student.studentEmail!,
-                                ].join(' • '),
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.grey.shade600,
+                            )
+                            .then((_) => _loadStudents()),
+                        child: Card(
+                          margin: const EdgeInsets.only(bottom: 12),
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const CircleAvatar(
+                                      child: Icon(Icons.person_outline),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            student.studentName,
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 16,
+                                            ),
+                                          ),
+                                          Text(
+                                            student.internshipTitle,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              color: Colors.grey.shade700,
+                                            ),
+                                          ),
+                                          if (student.companyName != null)
+                                            Text(
+                                              student.companyName!,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.grey.shade600,
+                                              ),
+                                            ),
+                                          if (student.department != null ||
+                                              student.rollNumber != null ||
+                                              student.studentEmail != null)
+                                            Text(
+                                              [
+                                                if (student.department !=
+                                                        null &&
+                                                    student
+                                                        .department!
+                                                        .isNotEmpty)
+                                                  student.department!,
+                                                if (student.rollNumber !=
+                                                        null &&
+                                                    student
+                                                        .rollNumber!
+                                                        .isNotEmpty)
+                                                  student.rollNumber!,
+                                                if (student.studentEmail !=
+                                                        null &&
+                                                    student
+                                                        .studentEmail!
+                                                        .isNotEmpty)
+                                                  student.studentEmail!,
+                                              ].join(' • '),
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.grey.shade600,
+                                              ),
+                                            ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            'Progress: ${student.progress}%',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        StatusChip(
+                                          status:
+                                              student.internshipStatus ??
+                                              student.applicationStatus,
+                                        ),
+                                        if (student.internshipStatus != null &&
+                                            student.internshipStatus!
+                                                    .toLowerCase() !=
+                                                student.applicationStatus
+                                                    .toLowerCase()) ...[
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            'Review: ${student.applicationStatus.toUpperCase()}',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w600,
+                                              color: Colors.grey.shade700,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ],
                                 ),
-                              ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Progress: ${student.progress}%',
-                              style: const TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
+                                const Divider(height: 20),
+                                Wrap(
+                                  spacing: 8,
+                                  children: [
+                                    Text(
+                                      'ITR: ${(student.itrStatus ?? 'missing').toUpperCase()}',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                    Text(
+                                      student.hasCertificate
+                                          ? 'Cert: Uploaded'
+                                          : 'Cert: Missing',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                  ],
+                                ),
+
+                                // Company Evaluation & Attendance Visibility for Faculty
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          const Text(
+                                            'Company Evaluation',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.bold,
+                                              color: Colors.indigo,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            student.companyEvaluationScore !=
+                                                    null
+                                                ? '${student.companyEvaluationScore!.toStringAsFixed(1)} / 100 (Grade: ${student.companyEvaluationGrade ?? "N/A"})'
+                                                : 'Evaluation Pending',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color:
+                                                  student.companyEvaluationScore !=
+                                                      null
+                                                  ? Colors.black87
+                                                  : Colors.orange.shade800,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        const Text(
+                                          'Attendance Rate',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.bold,
+                                            color: Colors.teal,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          student.attendanceRate != null
+                                              ? '${student.attendanceRate!.toStringAsFixed(0)}%'
+                                              : 'No logs',
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+
+                                if (student.companyRemarks != null &&
+                                    student.companyRemarks!.isNotEmpty) ...[
+                                  const SizedBox(height: 8),
+                                  Container(
+                                    padding: const EdgeInsets.all(8),
+                                    decoration: BoxDecoration(
+                                      color: Colors.grey.shade100,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        const Icon(
+                                          Icons.comment_outlined,
+                                          size: 14,
+                                          color: Colors.blueGrey,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Expanded(
+                                          child: Text(
+                                            'Company Remarks: ${student.companyRemarks!}',
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontStyle: FontStyle.italic,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+
+                                if (student.companyEvaluatorName != null) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Evaluated by: ${student.companyEvaluatorName}',
+                                    style: TextStyle(
+                                      fontSize: 11,
+                                      color: Colors.grey.shade600,
+                                    ),
+                                  ),
+                                ],
+
+                                // Student-Uploaded Documents Section
+                                const SizedBox(height: 16),
+                                Row(
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    const Text(
+                                      'Student Documents (Offer Letters & Certificates)',
+                                      style: TextStyle(
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.black87,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${student.documents.length} doc(s)',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.grey.shade600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 8),
+                                if (student.documents.isEmpty)
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.all(10),
+                                    decoration: BoxDecoration(
+                                      color: Colors.grey.shade50,
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: Colors.grey.shade200,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      'No offer letters or certificates uploaded yet.',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: Colors.grey.shade600,
+                                        fontStyle: FontStyle.italic,
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  ...student.documents.map(
+                                    (doc) => _buildDocumentTile(
+                                      doc,
+                                      statusOverride:
+                                          _documentStatusOverrides[doc.id],
+                                    ),
+                                  ),
+                              ],
                             ),
-                          ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          StatusChip(
-                            status: student.internshipStatus ??
-                                student.applicationStatus,
-                          ),
-                          if (student.internshipStatus != null &&
-                              student.internshipStatus!.toLowerCase() !=
-                                  student.applicationStatus.toLowerCase()) ...[
-                            const SizedBox(height: 4),
-                            Text(
-                              'Review: ${student.applicationStatus.toUpperCase()}',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w600,
-                                color: Colors.grey.shade700,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
+                      );
+                    },
                   ),
-                  const Divider(height: 20),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      Text(
-                        'ITR: ${(student.itrStatus ?? 'missing').toUpperCase()}',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      Text(
-                        student.hasCertificate
-                            ? 'Cert: Uploaded'
-                            : 'Cert: Missing',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                    ],
-                  ),
-
-                  // Company Evaluation & Attendance Visibility for Faculty
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Company Evaluation',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.indigo,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              student.companyEvaluationScore != null
-                                  ? '${student.companyEvaluationScore!.toStringAsFixed(1)} / 100 (Grade: ${student.companyEvaluationGrade ?? "N/A"})'
-                                  : 'Evaluation Pending',
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
-                                color: student.companyEvaluationScore != null
-                                    ? Colors.black87
-                                    : Colors.orange.shade800,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          const Text(
-                            'Attendance Rate',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.teal,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            student.attendanceRate != null
-                                ? '${student.attendanceRate!.toStringAsFixed(0)}%'
-                                : 'No logs',
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-
-                  if (student.companyRemarks != null &&
-                      student.companyRemarks!.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade100,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.comment_outlined, size: 14, color: Colors.blueGrey),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              'Company Remarks: ${student.companyRemarks!}',
-                              style: const TextStyle(fontSize: 12, fontStyle: FontStyle.italic),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-
-                  if (student.companyEvaluatorName != null) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      'Evaluated by: ${student.companyEvaluatorName}',
-                      style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
-                    ),
-                  ],
-
-                  // Student-Uploaded Documents Section
-                  const SizedBox(height: 16),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      const Text(
-                        'Student Documents (Offer Letters & Certificates)',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.black87,
-                        ),
-                      ),
-                      Text(
-                        '${student.documents.length} doc(s)',
-                        style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  if (student.documents.isEmpty)
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade50,
-                        borderRadius: BorderRadius.circular(6),
-                        border: Border.all(color: Colors.grey.shade200),
-                      ),
-                      child: Text(
-                        'No offer letters or certificates uploaded yet.',
-                        style: TextStyle(fontSize: 12, color: Colors.grey.shade600, fontStyle: FontStyle.italic),
-                      ),
-                    )
-                  else
-                    ...student.documents.map(
-                      (doc) => _buildDocumentTile(
-                        doc,
-                        statusOverride: _documentStatusOverrides[doc.id],
-                      ),
-                    ),
-                ],
-              ),
-            ),
-            ),
-          );
-        },
-            ),
-          ),
+                ),
         ),
       ],
     );
   }
 
-  Widget _buildDocumentTile(
-    InternshipDocument doc, {
-    String? statusOverride,
-  }) {
+  Widget _buildDocumentTile(InternshipDocument doc, {String? statusOverride}) {
     Color indColor = Colors.orange;
     if (doc.status == 'approved' || doc.status == 'verified') {
       indColor = Colors.green;
@@ -967,8 +981,8 @@ class _StudentMonitoringScreenState
     }
     if (effectiveFacultyStatus == 'rejected') facColor = Colors.red;
 
-    final isCertificate = doc.docType == 'certificate' ||
-        doc.docType == 'completion_certificate';
+    final isCertificate =
+        doc.docType == 'certificate' || doc.docType == 'completion_certificate';
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
@@ -992,7 +1006,10 @@ class _StudentMonitoringScreenState
               Expanded(
                 child: Text(
                   doc.fileName,
-                  style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 13,
+                  ),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -1010,7 +1027,10 @@ class _StudentMonitoringScreenState
                   if (url != null && url.isNotEmpty) {
                     final uri = Uri.tryParse(url);
                     if (uri != null) {
-                      await launchUrl(uri, mode: LaunchMode.externalApplication);
+                      await launchUrl(
+                        uri,
+                        mode: LaunchMode.externalApplication,
+                      );
                       return;
                     }
                   }
@@ -1038,9 +1058,12 @@ class _StudentMonitoringScreenState
                   isCertificate
                       ? 'CERTIFICATE'
                       : doc.docType == 'offer_letter'
-                          ? 'OFFER LETTER'
-                          : 'DOCUMENT',
-                  style: const TextStyle(fontSize: 10, fontWeight: FontWeight.bold),
+                      ? 'OFFER LETTER'
+                      : 'DOCUMENT',
+                  style: const TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
               const SizedBox(width: 8),
@@ -1065,29 +1088,44 @@ class _StudentMonitoringScreenState
                   children: [
                     Text(
                       'Industry Verification: ',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey.shade800),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade800,
+                      ),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: indColor.withAlpha(26),
                         borderRadius: BorderRadius.circular(4),
                       ),
                       child: Text(
                         doc.status.toUpperCase(),
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: indColor),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: indColor,
+                        ),
                       ),
                     ),
                     if (doc.verifiedByName != null) ...[
                       const SizedBox(width: 6),
                       Text(
                         '(${doc.verifiedByName})',
-                        style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: Colors.grey.shade600,
+                        ),
                       ),
                     ],
                   ],
                 ),
-                if (doc.rejectionReason != null && doc.rejectionReason!.isNotEmpty)
+                if (doc.rejectionReason != null &&
+                    doc.rejectionReason!.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
@@ -1100,7 +1138,11 @@ class _StudentMonitoringScreenState
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
                       'Industry Remarks: ${doc.remarks}',
-                      style: TextStyle(fontSize: 11, color: Colors.grey.shade700, fontStyle: FontStyle.italic),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey.shade700,
+                        fontStyle: FontStyle.italic,
+                      ),
                     ),
                   ),
                 const Divider(height: 12),
@@ -1108,36 +1150,54 @@ class _StudentMonitoringScreenState
                   children: [
                     Text(
                       'Faculty Verification: ',
-                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600, color: Colors.grey.shade800),
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.grey.shade800,
+                      ),
                     ),
                     Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 6,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
                         color: facColor.withAlpha(26),
                         borderRadius: BorderRadius.circular(4),
                       ),
                       child: Text(
                         effectiveFacultyStatus.toUpperCase(),
-                        style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: facColor),
+                        style: TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: facColor,
+                        ),
                       ),
                     ),
                     if (doc.facultyVerifiedByName != null) ...[
                       const SizedBox(width: 6),
                       Text(
                         '(${doc.facultyVerifiedByName})',
-                        style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: Colors.grey.shade600,
+                        ),
                       ),
                     ],
                     if (doc.facultyVerifiedAt != null) ...[
                       const SizedBox(width: 6),
                       Text(
                         'on ${doc.facultyVerifiedAt!.toLocal().toString().split(' ')[0]}',
-                        style: TextStyle(fontSize: 10, color: Colors.grey.shade600),
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: Colors.grey.shade600,
+                        ),
                       ),
                     ],
                   ],
                 ),
-                if (doc.facultyRejectionReason != null && doc.facultyRejectionReason!.isNotEmpty)
+                if (doc.facultyRejectionReason != null &&
+                    doc.facultyRejectionReason!.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
@@ -1145,12 +1205,17 @@ class _StudentMonitoringScreenState
                       style: const TextStyle(fontSize: 11, color: Colors.red),
                     ),
                   ),
-                if (doc.facultyRemarks != null && doc.facultyRemarks!.isNotEmpty)
+                if (doc.facultyRemarks != null &&
+                    doc.facultyRemarks!.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
                       'Faculty Remarks: ${doc.facultyRemarks}',
-                      style: TextStyle(fontSize: 11, color: Colors.grey.shade700, fontStyle: FontStyle.italic),
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: Colors.grey.shade700,
+                        fontStyle: FontStyle.italic,
+                      ),
                     ),
                   ),
               ],

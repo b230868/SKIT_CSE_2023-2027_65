@@ -296,7 +296,7 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                 ),
                 const SizedBox(height: 20),
 
-                // 3. Quick Actions Row (Browse Internships, Upload Document, View Report)
+                // 3. Quick Actions Row (Placements, T&P Help, View Report)
                 Text(
                   'Quick Actions',
                   style: TextStyle(
@@ -309,27 +309,38 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                 Row(
                   children: [
                     _QuickActionTile(
-                      icon: Icons.search_outlined,
-                      label: 'Browse',
-                      subtitle: 'Find internships',
+                      icon: Icons.campaign_outlined,
+                      label: 'Placements',
+                      subtitle: 'Notices & drives',
                       color: const Color(0xFF3B82F6),
-                      onTap: widget.onApply,
+                      onTap: () {
+                        if (widget.onNavigate != null) {
+                          widget.onNavigate!(1);
+                        } else {
+                          Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) =>
+                                  StudentPlacementsHubScreen(user: widget.user),
+                            ),
+                          );
+                        }
+                      },
                     ),
                     const SizedBox(width: 10),
                     _QuickActionTile(
-                      icon: Icons.upload_file_outlined,
-                      label: 'Upload Doc',
-                      subtitle: 'Offer & reports',
+                      icon: Icons.question_answer_outlined,
+                      label: 'T&P Help',
+                      subtitle: 'FAQs & NOC',
                       color: const Color(0xFF10B981),
                       onTap: () {
-                        if (latestInternship != null) {
-                          _openApplicationDetail(
-                            latestInternship,
-                            tabIndex: 1,
-                          );
-                        } else {
-                          _navigateToApplications();
-                        }
+                        Navigator.of(context).push(
+                          MaterialPageRoute(
+                            builder: (_) => StudentPlacementsHubScreen(
+                              user: widget.user,
+                              initialTabIndex: 1,
+                            ),
+                          ),
+                        );
                       },
                     ),
                     const SizedBox(width: 10),
@@ -348,12 +359,17 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                 FutureBuilder<List<PlacementNotice>>(
                   future: _noticesFuture,
                   builder: (context, noticeSnap) {
-                    final notices = noticeSnap.data ?? const <PlacementNotice>[];
-                    final activeCount = notices.where((n) => !n.isClosed).length;
-                    final unreadCount =
-                        notices.where((n) => !n.isRead && !n.isClosed).length;
-                    final closingSoon =
-                        notices.where((n) => n.isClosingSoon).length;
+                    final notices =
+                        noticeSnap.data ?? const <PlacementNotice>[];
+                    final activeCount = notices
+                        .where((n) => !n.isClosed)
+                        .length;
+                    final unreadCount = notices
+                        .where((n) => !n.isRead && !n.isClosed)
+                        .length;
+                    final closingSoon = notices
+                        .where((n) => n.isClosingSoon)
+                        .length;
 
                     return Card(
                       elevation: 0,
@@ -363,8 +379,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                           color: unreadCount > 0
                               ? AppTheme.saffron
                               : (isDark
-                                  ? Colors.grey.shade800
-                                  : Colors.grey.shade300),
+                                    ? Colors.grey.shade800
+                                    : Colors.grey.shade300),
                         ),
                       ),
                       child: ListTile(
@@ -386,8 +402,8 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                           unreadCount > 0
                               ? '$unreadCount new notice(s)${closingSoon > 0 ? ' · $closingSoon closing soon' : ''}'
                               : (closingSoon > 0
-                                  ? '$closingSoon opportunity closing soon'
-                                  : 'View campus drives, internships & company notices'),
+                                    ? '$closingSoon opportunity closing soon'
+                                    : 'View campus drives, internships & company notices'),
                           style: const TextStyle(fontSize: 12),
                         ),
                         trailing: const Icon(Icons.chevron_right),
@@ -604,9 +620,10 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                                 if (noticeId != null && noticeId.isNotEmpty) {
                                   Navigator.of(context).push(
                                     MaterialPageRoute(
-                                      builder: (_) => PlacementNoticeDetailScreen(
-                                        noticeId: noticeId,
-                                      ),
+                                      builder: (_) =>
+                                          PlacementNoticeDetailScreen(
+                                            noticeId: noticeId,
+                                          ),
                                     ),
                                   );
                                   return;
@@ -615,10 +632,11 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                                     notifs[i].queryId != null) {
                                   Navigator.of(context).push(
                                     MaterialPageRoute(
-                                      builder: (_) => StudentPlacementsHubScreen(
-                                        user: widget.user,
-                                        initialTabIndex: 1,
-                                      ),
+                                      builder: (_) =>
+                                          StudentPlacementsHubScreen(
+                                            user: widget.user,
+                                            initialTabIndex: 1,
+                                          ),
                                     ),
                                   );
                                   return;
@@ -627,10 +645,11 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                                     notifs[i].nocRequestId != null) {
                                   Navigator.of(context).push(
                                     MaterialPageRoute(
-                                      builder: (_) => StudentPlacementsHubScreen(
-                                        user: widget.user,
-                                        initialTabIndex: 2,
-                                      ),
+                                      builder: (_) =>
+                                          StudentPlacementsHubScreen(
+                                            user: widget.user,
+                                            initialTabIndex: 2,
+                                          ),
                                     ),
                                   );
                                   return;
