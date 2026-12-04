@@ -343,7 +343,12 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
                 crossAxisCount: crossAxisCount,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
+
                 childAspectRatio: crossAxisCount == 1 ? 2.4 : 1.4,
+
+
+
+                childAspectRatio: 1.4,
 
                 children: statItems
                     .map(

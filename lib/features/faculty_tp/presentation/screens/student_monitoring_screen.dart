@@ -498,7 +498,7 @@ class _StudentMonitoringScreenState extends State<StudentMonitoringScreen> {
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
           child: AppSearchBar(
             controller: _searchController,
-            hintText: 'Search by student name, email, or roll no...',
+            hintText: 'Search by student name, roll no, email, or company...',
             onChanged: (value) => setState(() => _searchQuery = value.trim()),
             onClear: () => setState(() => _searchQuery = ''),
           ),
