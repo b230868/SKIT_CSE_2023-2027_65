@@ -5,8 +5,13 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../../../core/theme.dart';
+import '../../../core/widgets/sync_status_banner.dart';
 import '../../../models/notification_models.dart';
+import '../../../models/report_insights.dart';
+import '../../../screens/student/alerts_screen.dart';
+import '../../../screens/student/progress_analytics_screen.dart';
 import '../../../services/report_service.dart';
+import '../../internship/presentation/internship_detail_screen.dart';
 import '../../../shared/widgets/empty_state_view.dart';
 import '../../../shared/widgets/error_state_view.dart';
 import '../../../shared/widgets/skeleton_loader.dart';
@@ -101,16 +106,19 @@ class _StudentReportsScreenState extends State<StudentReportsScreen> {
               pw.SizedBox(height: 16),
               pw.Text('Weekly Progress History', style: pw.TextStyle(fontWeight: pw.FontWeight.bold)),
               pw.SizedBox(height: 8),
-              pw.TableHelper.fromTextArray(
-                headers: ['Week', 'Progress (%)', 'Date Recorded'],
-                data: r.progressHistory
-                    .map((p) => [
-                          'Week ${p.weekNo}',
-                          '${p.progress}%',
-                          p.recordedAt != null ? _fmtDate(p.recordedAt!) : '-',
-                        ])
-                    .toList(),
-              ),
+              if (r.progressHistory.isEmpty)
+                pw.Text('No weekly progress logs recorded yet.')
+              else
+                pw.TableHelper.fromTextArray(
+                  headers: ['Week', 'Progress (%)', 'Date Recorded'],
+                  data: r.progressHistory
+                      .map((p) => [
+                            'Week ${p.weekNo}',
+                            '${p.progress}%',
+                            p.recordedAt != null ? _fmtDate(p.recordedAt!) : '-',
+                          ])
+                      .toList(),
+                ),
             ],
           ),
         ),
@@ -138,15 +146,41 @@ class _StudentReportsScreenState extends State<StudentReportsScreen> {
         title: const Text('My Report & Analytics'),
         actions: [
           IconButton(
+            tooltip: 'Offline Analytics & Insights',
+            icon: const Icon(Icons.analytics_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => const ProgressAnalyticsScreen()),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Alerts',
+            icon: const Icon(Icons.warning_amber_rounded),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => AlertsScreen(
+                  onOpenInternship: (id) => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => InternshipDetailScreen(internshipId: id),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh),
             onPressed: _refresh,
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: _refresh,
-        child: FutureBuilder<ReportSummary>(
+      body: Column(
+        children: [
+          const SyncStatusBanner(),
+          Expanded(
+            child: RefreshIndicator(
+              onRefresh: _refresh,
+              child: FutureBuilder<ReportSummary>(
           future: _future,
           builder: (context, snapshot) {
             if (snapshot.connectionState != ConnectionState.done) {
@@ -342,7 +376,104 @@ class _StudentReportsScreenState extends State<StudentReportsScreen> {
 
                 // Key Insights Cards Grid
                 _InsightsCard(r: r),
-                const SizedBox(height: 24),
+                const SizedBox(height: 16),
+
+                // Smart Insights & Alerts Summary
+                if (r.insights.isNotEmpty) ...[
+                  Text(
+                    'Analytics Insights',
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                      color: isDark ? Colors.white : AppTheme.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  for (final insight in r.insights)
+                    Card(
+                      elevation: 0,
+                      margin: const EdgeInsets.only(bottom: 8),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                        side: BorderSide(
+                          color: insight.severity == InsightSeverity.warning
+                              ? AppTheme.saffron
+                              : (isDark ? Colors.grey.shade800 : Colors.grey.shade300),
+                        ),
+                      ),
+                      child: ListTile(
+                        leading: Icon(
+                          insight.severity == InsightSeverity.warning
+                              ? Icons.warning_amber_rounded
+                              : insight.severity == InsightSeverity.success
+                                  ? Icons.check_circle_outline
+                                  : Icons.info_outline,
+                          color: insight.severity == InsightSeverity.warning
+                              ? AppTheme.saffron
+                              : insight.severity == InsightSeverity.success
+                                  ? Colors.green
+                                  : Colors.blue,
+                        ),
+                        title: Text(
+                          insight.title,
+                          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                        ),
+                        subtitle: Text(insight.message, style: const TextStyle(fontSize: 12)),
+                      ),
+                    ),
+                  const SizedBox(height: 12),
+                ],
+
+                // Documents & Notifications Breakdown
+                if (full.documentsByType.isNotEmpty || full.notificationsByType.isNotEmpty) ...[
+                  Card(
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                      side: BorderSide(color: isDark ? Colors.grey.shade800 : Colors.grey.shade300),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Documents Uploaded (${full.documentsUploaded})',
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                          ),
+                          const SizedBox(height: 8),
+                          if (full.documentsByType.isEmpty)
+                            const Text('No documents uploaded yet.', style: TextStyle(fontSize: 12))
+                          else
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: full.documentsByType.entries
+                                  .map((e) => Chip(label: Text('${e.key}: ${e.value}')))
+                                  .toList(),
+                            ),
+                          const SizedBox(height: 14),
+                          Text(
+                            'Notifications (${full.totalNotifications}, ${full.unreadNotifications} unread)',
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                          ),
+                          const SizedBox(height: 8),
+                          if (full.notificationsByType.isEmpty)
+                            const Text('No notifications yet.', style: TextStyle(fontSize: 12))
+                          else
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: full.notificationsByType.entries
+                                  .map((e) => Chip(label: Text('${e.key}: ${e.value}')))
+                                  .toList(),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                ],
 
                 // Export & Copy Actions
                 FilledButton.icon(
@@ -376,6 +507,9 @@ class _StudentReportsScreenState extends State<StudentReportsScreen> {
             );
           },
         ),
+            ),
+          ),
+        ],
       ),
     );
   }

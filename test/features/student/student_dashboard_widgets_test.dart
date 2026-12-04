@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'package:prashikshan/features/auth/models/app_user.dart';
+import 'package:prashikshan/features/geo_progress/models/geo_progress_log.dart';
 import 'package:prashikshan/features/internship/models/internship.dart';
 import 'package:prashikshan/features/student/presentation/student_application_detail_screen.dart';
 import 'package:prashikshan/features/student/presentation/student_applications_screen.dart';
@@ -12,6 +13,7 @@ import 'package:prashikshan/features/student/student_dashboard_screen.dart';
 import 'package:prashikshan/features/student/widgets/student_notification_bell.dart';
 import 'package:prashikshan/models/notification_models.dart';
 import 'package:prashikshan/models/student_models.dart';
+import 'package:prashikshan/screens/student/notification_screen.dart';
 import 'package:prashikshan/services/document_progress_service.dart';
 import 'package:prashikshan/services/notification_service.dart';
 import 'package:prashikshan/services/student_service.dart';
@@ -77,6 +79,10 @@ class _FakeDocumentProgressDataSource implements DocumentProgressDataSource {
       3,
       75,
       'Implemented dashboard screens and API routes.',
+      latitude: 26.8228,
+      longitude: 75.8654,
+      accuracyM: 12.0,
+      isPendingSync: true,
     ),
   ];
 
@@ -87,13 +93,21 @@ class _FakeDocumentProgressDataSource implements DocumentProgressDataSource {
     dynamic file,
   ) async {}
 
+  int? lastAddedWeek;
+  int? lastAddedProgress;
+  String? lastAddedSummary;
+
   @override
   Future<void> addProgress(
     String internshipId,
     int week,
     int progress,
     String summary,
-  ) async {}
+  ) async {
+    lastAddedWeek = week;
+    lastAddedProgress = progress;
+    lastAddedSummary = summary;
+  }
 }
 
 class _FakeNotificationDataSource implements NotificationDataSource {
@@ -287,6 +301,75 @@ void main() {
       await tester.tap(find.byIcon(Icons.timeline).first);
       await tester.pumpAndSettle();
     });
+
+    testWidgets(
+      'progress tab initializes slider to current progress and submits week log',
+      (tester) async {
+        final fakeDocSvc = _FakeDocumentProgressDataSource();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: StudentApplicationDetailScreen(
+              application: Application(_mockInternship),
+              service: fakeDocSvc,
+              initialTabIndex: 2,
+            ),
+          ),
+        );
+
+        await tester.pumpAndSettle();
+
+        // Both overall progress and slider readout should show 75%
+        expect(find.text('75%'), findsWidgets);
+
+        await tester.enterText(
+          find.byType(TextField),
+          'Completed integration verification',
+        );
+        await tester.tap(find.text('Submit Week Log'));
+        await tester.pumpAndSettle();
+
+        expect(fakeDocSvc.lastAddedWeek, 4);
+        expect(fakeDocSvc.lastAddedProgress, 75);
+        expect(
+          fakeDocSvc.lastAddedSummary,
+          'Completed integration verification',
+        );
+
+        // Scroll down to the Week 3 log card to verify geo-tag & offline Hive sync indicators
+        await tester.scrollUntilVisible(
+          find.textContaining('26.8228°'),
+          200,
+          scrollable: find
+              .descendant(
+                of: find.byType(ListView),
+                matching: find.byType(Scrollable),
+              )
+              .first,
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.textContaining('26.8228°'), findsOneWidget);
+        expect(
+          find.text('Cached offline (Hive) - pending sync'),
+          findsOneWidget,
+        );
+        expect(find.text('Sync offline'), findsOneWidget);
+      },
+    );
+
+    test('GeoProgressLog.fromJson handles missing client_ref and null note', () {
+      final log = GeoProgressLog.fromJson({
+        'id': 'row-1',
+        'internship_id': 'intern-1',
+        'percent': 50,
+        'note': null,
+        'created_at': '2026-10-15T10:00:00Z',
+      });
+
+      expect(log.clientRef, 'row-1');
+      expect(log.progressPercent, 50);
+      expect(log.taskSummary, '');
+    });
   });
 
   group('Student Reports Screen Tests', () {
@@ -342,6 +425,22 @@ void main() {
       expect(find.text('Weekly Progress Trend'), findsOneWidget);
 
       await tester.scrollUntilVisible(
+        find.text('Analytics Insights'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Analytics Insights'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Documents Uploaded (3)'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Documents Uploaded (3)'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
         find.text('Copy Report Summary'),
         300,
         scrollable: find.byType(Scrollable).first,
@@ -350,6 +449,51 @@ void main() {
 
       expect(find.text('Export as PDF Report'), findsOneWidget);
       expect(find.text('Copy Report Summary'), findsOneWidget);
+    });
+  });
+
+  group('Notification Screen Tests', () {
+    testWidgets('supports All, Unread, and Alerts filters', (tester) async {
+      final notifs = [
+        AppNotification(
+          id: 'n-1',
+          title: 'Application Approved',
+          body: 'Approved by faculty',
+          type: 'application',
+          isRead: true,
+          createdAt: DateTime.now().subtract(const Duration(hours: 3)),
+        ),
+        AppNotification(
+          id: 'n-2',
+          title: 'Milestone Reached',
+          body: 'Crossed 50% progress',
+          type: 'alert',
+          isRead: false,
+          createdAt: DateTime.now().subtract(const Duration(minutes: 10)),
+        ),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NotificationScreen(
+            service: _FakeNotificationDataSource(notifs),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Application Approved'), findsOneWidget);
+      expect(find.text('Milestone Reached'), findsOneWidget);
+
+      await tester.tap(find.text('Alerts'));
+      await tester.pumpAndSettle();
+      expect(find.text('Milestone Reached'), findsOneWidget);
+      expect(find.text('Application Approved'), findsNothing);
+
+      await tester.tap(find.text('Unread'));
+      await tester.pumpAndSettle();
+      expect(find.text('Milestone Reached'), findsOneWidget);
+      expect(find.text('Application Approved'), findsNothing);
     });
   });
 
