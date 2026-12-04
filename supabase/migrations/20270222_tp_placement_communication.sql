@@ -261,9 +261,13 @@ BEGIN
         AND column_name = 'type'
         AND data_type IN ('text', 'character varying')
     ) THEN
-      ALTER TABLE public.notifications
-        ADD CONSTRAINT notifications_type_check
-        CHECK (type IN ('general', 'application', 'document', 'progress', 'alert', 'placement', 'query', 'noc'));
+      BEGIN
+        ALTER TABLE public.notifications
+          ADD CONSTRAINT notifications_type_check
+          CHECK (type IN ('general', 'application', 'document', 'progress', 'alert', 'placement', 'query', 'noc', 'system', 'info', 'warning', 'error', 'success'));
+      EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'Could not enforce notifications_type_check: %', SQLERRM;
+      END;
     END IF;
 
     ALTER TABLE public.notifications
@@ -576,33 +580,58 @@ CREATE TRIGGER on_internship_doc_noc_changed
 -- 10. RPCs for Branch Discovery, FAQ Usage, and T&P Dashboard Summary
 CREATE OR REPLACE FUNCTION public.get_available_branches()
 RETURNS text[]
-LANGUAGE sql
+LANGUAGE plpgsql
 SECURITY DEFINER
 STABLE
 SET search_path = public
 AS $$
-  SELECT COALESCE(array_agg(branch_name ORDER BY branch_name), '{}')
-  FROM (
-    SELECT DISTINCT TRIM(branch) AS branch_name
-    FROM public.profiles
-    WHERE branch IS NOT NULL AND TRIM(branch) <> ''
-    UNION
-    SELECT DISTINCT TRIM(department) AS branch_name
-    FROM public.profiles
-    WHERE department IS NOT NULL AND TRIM(department) <> ''
-    UNION
-    SELECT DISTINCT TRIM(department) AS branch_name
-    FROM public.students
-    WHERE department IS NOT NULL AND TRIM(department) <> ''
-    UNION
-    SELECT DISTINCT TRIM(department) AS branch_name
-    FROM public.faculty_details
-    WHERE department IS NOT NULL AND TRIM(department) <> ''
-    UNION
-    SELECT DISTINCT TRIM(b) AS branch_name
-    FROM public.placement_notices pn, unnest(pn.target_branches) AS b
-    WHERE b IS NOT NULL AND TRIM(b) <> '' AND LOWER(TRIM(b)) NOT IN ('all', 'all branches')
-  ) AS branches;
+DECLARE
+  v_branches text[] := '{}';
+  v_sql text := '';
+  v_parts text[] := '{}';
+BEGIN
+  IF to_regclass('public.profiles') IS NOT NULL THEN
+    v_parts := array_append(
+      v_parts,
+      'SELECT DISTINCT TRIM(branch) AS branch_name FROM public.profiles WHERE branch IS NOT NULL AND TRIM(branch) <> '''''
+    );
+    v_parts := array_append(
+      v_parts,
+      'SELECT DISTINCT TRIM(department) AS branch_name FROM public.profiles WHERE department IS NOT NULL AND TRIM(department) <> '''''
+    );
+  END IF;
+
+  IF to_regclass('public.students') IS NOT NULL THEN
+    v_parts := array_append(
+      v_parts,
+      'SELECT DISTINCT TRIM(department) AS branch_name FROM public.students WHERE department IS NOT NULL AND TRIM(department) <> '''''
+    );
+  END IF;
+
+  IF to_regclass('public.faculty_details') IS NOT NULL THEN
+    v_parts := array_append(
+      v_parts,
+      'SELECT DISTINCT TRIM(department) AS branch_name FROM public.faculty_details WHERE department IS NOT NULL AND TRIM(department) <> '''''
+    );
+  END IF;
+
+  IF to_regclass('public.placement_notices') IS NOT NULL THEN
+    v_parts := array_append(
+      v_parts,
+      'SELECT DISTINCT TRIM(b) AS branch_name FROM public.placement_notices pn, unnest(pn.target_branches) AS b WHERE b IS NOT NULL AND TRIM(b) <> '''' AND LOWER(TRIM(b)) NOT IN (''all'', ''all branches'')'
+    );
+  END IF;
+
+  IF array_length(v_parts, 1) IS NULL THEN
+    RETURN '{}';
+  END IF;
+
+  v_sql := 'SELECT COALESCE(array_agg(branch_name ORDER BY branch_name), ''{}'') FROM (' ||
+           array_to_string(v_parts, ' UNION ') ||
+           ') AS branches';
+  EXECUTE v_sql INTO v_branches;
+  RETURN COALESCE(v_branches, '{}');
+END;
 $$;
 
 GRANT EXECUTE ON FUNCTION public.get_available_branches() TO authenticated;
@@ -863,67 +892,72 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.student_query_replies TO au
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.noc_requests TO authenticated;
 
 -- 12. Storage Bucket & Storage RLS for Placement Notice PDFs/Images and NOC Docs
-INSERT INTO storage.buckets (id, name, public)
-VALUES ('placement-notices', 'placement-notices', false)
-ON CONFLICT (id) DO NOTHING;
+DO $$
+BEGIN
+  INSERT INTO storage.buckets (id, name, public)
+  VALUES ('placement-notices', 'placement-notices', false)
+  ON CONFLICT (id) DO NOTHING;
 
-DROP POLICY IF EXISTS "placement_notices_storage_tp_insert" ON storage.objects;
-CREATE POLICY "placement_notices_storage_tp_insert" ON storage.objects
-  FOR INSERT TO authenticated
-  WITH CHECK (
-    bucket_id = 'placement-notices'
-    AND (
-      (
-        (storage.foldername(name))[1] = 'notices'
-        AND public.current_role_of_user() IN ('tnp', 'tp_officer', 'admin')
-      )
-      OR (
-        (storage.foldername(name))[1] = 'noc'
-        AND (storage.foldername(name))[2] = auth.uid()::text
-      )
-    )
-  );
-
-DROP POLICY IF EXISTS "placement_notices_storage_read" ON storage.objects;
-CREATE POLICY "placement_notices_storage_read" ON storage.objects
-  FOR SELECT TO authenticated
-  USING (
-    bucket_id = 'placement-notices'
-    AND (
-      public.current_role_of_user() IN ('tnp', 'tp_officer', 'admin', 'faculty', 'faculty_mentor')
-      OR (
-        (storage.foldername(name))[1] = 'notices'
-        AND EXISTS (
-          SELECT 1
-          FROM public.placement_notice_attachments a
-          JOIN public.placement_notices pn ON pn.id = a.notice_id
-          WHERE a.file_path = name
-            AND public.branch_matches(pn.target_branches, pn.is_all_branches, public.current_user_branch())
+  DROP POLICY IF EXISTS "placement_notices_storage_tp_insert" ON storage.objects;
+  CREATE POLICY "placement_notices_storage_tp_insert" ON storage.objects
+    FOR INSERT TO authenticated
+    WITH CHECK (
+      bucket_id = 'placement-notices'
+      AND (
+        (
+          (storage.foldername(name))[1] = 'notices'
+          AND public.current_role_of_user() IN ('tnp', 'tp_officer', 'admin')
+        )
+        OR (
+          (storage.foldername(name))[1] = 'noc'
+          AND (storage.foldername(name))[2] = auth.uid()::text
         )
       )
-      OR (
-        (storage.foldername(name))[1] = 'noc'
-        AND (storage.foldername(name))[2] = auth.uid()::text
-      )
-    )
-  );
+    );
 
-DROP POLICY IF EXISTS "placement_notices_storage_delete" ON storage.objects;
-CREATE POLICY "placement_notices_storage_delete" ON storage.objects
-  FOR DELETE TO authenticated
-  USING (
-    bucket_id = 'placement-notices'
-    AND (
-      (
-        (storage.foldername(name))[1] = 'notices'
-        AND public.current_role_of_user() IN ('tnp', 'tp_officer', 'admin')
+  DROP POLICY IF EXISTS "placement_notices_storage_read" ON storage.objects;
+  CREATE POLICY "placement_notices_storage_read" ON storage.objects
+    FOR SELECT TO authenticated
+    USING (
+      bucket_id = 'placement-notices'
+      AND (
+        public.current_role_of_user() IN ('tnp', 'tp_officer', 'admin', 'faculty', 'faculty_mentor')
+        OR (
+          (storage.foldername(name))[1] = 'notices'
+          AND EXISTS (
+            SELECT 1
+            FROM public.placement_notice_attachments a
+            JOIN public.placement_notices pn ON pn.id = a.notice_id
+            WHERE a.file_path = name
+              AND public.branch_matches(pn.target_branches, pn.is_all_branches, public.current_user_branch())
+          )
+        )
+        OR (
+          (storage.foldername(name))[1] = 'noc'
+          AND (storage.foldername(name))[2] = auth.uid()::text
+        )
       )
-      OR (
-        (storage.foldername(name))[1] = 'noc'
-        AND (storage.foldername(name))[2] = auth.uid()::text
+    );
+
+  DROP POLICY IF EXISTS "placement_notices_storage_delete" ON storage.objects;
+  CREATE POLICY "placement_notices_storage_delete" ON storage.objects
+    FOR DELETE TO authenticated
+    USING (
+      bucket_id = 'placement-notices'
+      AND (
+        (
+          (storage.foldername(name))[1] = 'notices'
+          AND public.current_role_of_user() IN ('tnp', 'tp_officer', 'admin')
+        )
+        OR (
+          (storage.foldername(name))[1] = 'noc'
+          AND (storage.foldername(name))[2] = auth.uid()::text
+        )
       )
-    )
-  );
+    );
+EXCEPTION WHEN insufficient_privilege OR OTHERS THEN
+  RAISE NOTICE 'Storage bucket/policies for placement-notices skipped: %', SQLERRM;
+END $$;
 
 -- 13. Realtime publication (optional best-effort)
 DO $$

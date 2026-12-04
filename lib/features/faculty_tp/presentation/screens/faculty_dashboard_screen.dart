@@ -92,9 +92,7 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
   }
 
   Future<void> _openAndRefresh(Widget screen) async {
-    await Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => screen),
-    );
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => screen));
     if (mounted) {
       await _loadDashboard();
     }
@@ -258,7 +256,8 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
       ),
     ];
 
-    final scopeText = _currentProfile?.role == AppRole.tpOfficer ||
+    final scopeText =
+        _currentProfile?.role == AppRole.tpOfficer ||
             _currentProfile?.role == AppRole.admin
         ? 'All departments • Full institution view'
         : (_currentProfile?.department != null &&
@@ -295,16 +294,18 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
                         const SizedBox(height: 4),
                         Text(
                           scopeText,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Colors.grey.shade600,
-                          ),
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: Colors.grey.shade600),
                         ),
                       ],
                     ),
                   ),
                   if (statistics.totalInternships > 0)
                     Chip(
-                      avatar: const Icon(Icons.folder_shared_outlined, size: 16),
+                      avatar: const Icon(
+                        Icons.folder_shared_outlined,
+                        size: 16,
+                      ),
                       label: Text('${statistics.totalInternships} Records'),
                     ),
                 ],
@@ -343,7 +344,12 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
 
+                childAspectRatio: crossAxisCount == 1 ? 2.4 : 1.4,
+
+
+
                 childAspectRatio: 1.4,
+
                 children: statItems
                     .map(
                       (item) => KpiMetricCard(
@@ -408,8 +414,7 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
               DashboardActionButton(
                 label: 'Reports & Analytics',
                 icon: Icons.bar_chart,
-                onPressed: () =>
-                    _openAndRefresh(const FacultyReportsScreen()),
+                onPressed: () => _openAndRefresh(const FacultyReportsScreen()),
               ),
             ],
           ),

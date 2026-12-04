@@ -17,6 +17,40 @@ class SupabasePlacementRepository implements PlacementRepository {
     return AuthService.requireAuthenticatedClient(client: _providedClient);
   }
 
+  bool _isMissingSchemaTableError(Object error) {
+    if (error is PostgrestException) {
+      return error.code == 'PGRST205' ||
+          error.code == '42P01' ||
+          error.message.toLowerCase().contains('could not find the table') ||
+          error.message.toLowerCase().contains('does not exist');
+    }
+    final msg = error.toString().toLowerCase();
+    return msg.contains('pgrst205') ||
+        msg.contains('could not find the table') ||
+        msg.contains('42p01');
+  }
+
+  Never _rethrowFriendlySchemaError(Object error, String tableName) {
+    if (_isMissingSchemaTableError(error)) {
+      throw StateError(
+        'Table "public.$tableName" is not initialized in Supabase yet. '
+        'Run supabase/migrations/20270222_tp_placement_communication.sql in Supabase SQL Editor and reload the schema cache.',
+      );
+    }
+    throw error;
+  }
+
+  Future<List<T>> _orEmptyOnMissingTable<T>(
+    Future<List<T>> Function() loader,
+  ) async {
+    try {
+      return await loader();
+    } catch (e) {
+      if (_isMissingSchemaTableError(e)) return <T>[];
+      rethrow;
+    }
+  }
+
   String _contentTypeFor(String? ext) {
     switch ((ext ?? '').toLowerCase()) {
       case 'pdf':
@@ -182,10 +216,16 @@ class SupabasePlacementRepository implements PlacementRepository {
     } catch (_) {}
 
     // Fallback aggregation if RPC is unavailable
-    final notices = await getNotices(studentView: false);
-    final queries = await getQueries(tpView: true);
-    final nocs = await getNocRequests(tpView: true);
-    final faqs = await getFaqs(includeInactive: false);
+    final results = await Future.wait<List<dynamic>>([
+      _orEmptyOnMissingTable(() => getNotices(studentView: false)),
+      _orEmptyOnMissingTable(() => getQueries(tpView: true)),
+      _orEmptyOnMissingTable(() => getNocRequests(tpView: true)),
+      _orEmptyOnMissingTable(() => getFaqs(includeInactive: false)),
+    ]);
+    final notices = results[0] as List<PlacementNotice>;
+    final queries = results[1] as List<StudentQuery>;
+    final nocs = results[2] as List<NocRequest>;
+    final faqs = results[3] as List<TpFaq>;
 
     return TpPlacementSummary(
       activeOpportunities: notices.where((n) => !n.isClosed).length,
@@ -216,10 +256,15 @@ class SupabasePlacementRepository implements PlacementRepository {
     final client = await _authedClient();
     final uid = client.auth.currentUser?.id;
 
-    final rows = await client
-        .from('placement_notices')
-        .select('*, placement_notice_attachments(*)')
-        .order('created_at', ascending: false);
+    final List<dynamic> rows;
+    try {
+      rows = await client
+          .from('placement_notices')
+          .select('*, placement_notice_attachments(*)')
+          .order('created_at', ascending: false);
+    } catch (e) {
+      _rethrowFriendlySchemaError(e, 'placement_notices');
+    }
 
     final readIds = <String>{};
     if (uid != null) {
@@ -382,11 +427,18 @@ class SupabasePlacementRepository implements PlacementRepository {
       'created_by': uid,
     };
 
-    final inserted = await client
-        .from('placement_notices')
-        .insert(payload)
-        .select()
-        .single();
+    final Map<String, dynamic> inserted;
+    try {
+      inserted = Map<String, dynamic>.from(
+        await client
+            .from('placement_notices')
+            .insert(payload)
+            .select()
+            .single(),
+      );
+    } catch (e) {
+      _rethrowFriendlySchemaError(e, 'placement_notices');
+    }
 
     final noticeId = inserted['id'].toString();
 
@@ -528,11 +580,16 @@ class SupabasePlacementRepository implements PlacementRepository {
     if (!includeInactive) {
       query = query.eq('is_active', true);
     }
-    final rows = await query
-        .order('usage_count', ascending: false)
-        .order('created_at', ascending: false);
+    final List<dynamic> rows;
+    try {
+      rows = await query
+          .order('usage_count', ascending: false)
+          .order('created_at', ascending: false);
+    } catch (e) {
+      _rethrowFriendlySchemaError(e, 'tp_faqs');
+    }
 
-    return (rows as List)
+    return rows
         .map((r) => TpFaq.fromMap(Map<String, dynamic>.from(r as Map)))
         .toList();
   }
@@ -562,21 +619,29 @@ class SupabasePlacementRepository implements PlacementRepository {
     };
 
     if (id != null && id.isNotEmpty) {
-      final updated = await client
-          .from('tp_faqs')
-          .update(payload)
-          .eq('id', id)
-          .select()
-          .single();
-      return TpFaq.fromMap(Map<String, dynamic>.from(updated));
+      try {
+        final updated = await client
+            .from('tp_faqs')
+            .update(payload)
+            .eq('id', id)
+            .select()
+            .single();
+        return TpFaq.fromMap(Map<String, dynamic>.from(updated));
+      } catch (e) {
+        _rethrowFriendlySchemaError(e, 'tp_faqs');
+      }
     } else {
       payload['created_by'] = uid;
-      final inserted = await client
-          .from('tp_faqs')
-          .insert(payload)
-          .select()
-          .single();
-      return TpFaq.fromMap(Map<String, dynamic>.from(inserted));
+      try {
+        final inserted = await client
+            .from('tp_faqs')
+            .insert(payload)
+            .select()
+            .single();
+        return TpFaq.fromMap(Map<String, dynamic>.from(inserted));
+      } catch (e) {
+        _rethrowFriendlySchemaError(e, 'tp_faqs');
+      }
     }
   }
 
@@ -609,8 +674,13 @@ class SupabasePlacementRepository implements PlacementRepository {
       query = query.eq('student_id', uid);
     }
 
-    final rows = await query.order('created_at', ascending: false);
-    final rawList = (rows as List)
+    final List<dynamic> rows;
+    try {
+      rows = await query.order('created_at', ascending: false);
+    } catch (e) {
+      _rethrowFriendlySchemaError(e, 'student_queries');
+    }
+    final rawList = rows
         .map((r) => Map<String, dynamic>.from(r as Map))
         .toList();
 
@@ -690,23 +760,33 @@ class SupabasePlacementRepository implements PlacementRepository {
       } catch (_) {}
     }
 
-    final inserted = await client
-        .from('student_queries')
-        .insert({
-          'student_id': uid,
-          'notice_id': (noticeId != null && noticeId.isNotEmpty) ? noticeId : null,
-          'company_name':
-              (resolvedCompany != null && resolvedCompany.isNotEmpty) ? resolvedCompany : null,
-          'student_branch': branch,
-          'category': category.trim(),
-          'question': question.trim(),
-          'status': 'open',
-          'is_read_by_tp': false,
-        })
-        .select()
-        .single();
+    final Map<String, dynamic> inserted;
+    try {
+      inserted = Map<String, dynamic>.from(
+        await client
+            .from('student_queries')
+            .insert({
+              'student_id': uid,
+              'notice_id':
+                  (noticeId != null && noticeId.isNotEmpty) ? noticeId : null,
+              'company_name':
+                  (resolvedCompany != null && resolvedCompany.isNotEmpty)
+                      ? resolvedCompany
+                      : null,
+              'student_branch': branch,
+              'category': category.trim(),
+              'question': question.trim(),
+              'status': 'open',
+              'is_read_by_tp': false,
+            })
+            .select()
+            .single(),
+      );
+    } catch (e) {
+      _rethrowFriendlySchemaError(e, 'student_queries');
+    }
 
-    return StudentQuery.fromMap(Map<String, dynamic>.from(inserted));
+    return StudentQuery.fromMap(inserted);
   }
 
   @override
@@ -719,18 +799,25 @@ class SupabasePlacementRepository implements PlacementRepository {
     final uid = client.auth.currentUser?.id;
     if (uid == null) throw const UnauthenticatedException();
 
-    final inserted = await client
-        .from('student_query_replies')
-        .insert({
-          'query_id': queryId,
-          'sender_id': uid,
-          'sender_role': senderRole,
-          'message': message.trim(),
-        })
-        .select()
-        .single();
+    final Map<String, dynamic> inserted;
+    try {
+      inserted = Map<String, dynamic>.from(
+        await client
+            .from('student_query_replies')
+            .insert({
+              'query_id': queryId,
+              'sender_id': uid,
+              'sender_role': senderRole,
+              'message': message.trim(),
+            })
+            .select()
+            .single(),
+      );
+    } catch (e) {
+      _rethrowFriendlySchemaError(e, 'student_query_replies');
+    }
 
-    return StudentQueryReply.fromMap(Map<String, dynamic>.from(inserted));
+    return StudentQueryReply.fromMap(inserted);
   }
 
   @override
@@ -759,13 +846,20 @@ class SupabasePlacementRepository implements PlacementRepository {
     final client = await _authedClient();
     final uid = client.auth.currentUser?.id;
 
-    var formalQuery = client
-        .from('noc_requests')
-        .select('*, placement_notices(title)');
-    if (!tpView && uid != null) {
-      formalQuery = formalQuery.eq('student_id', uid);
+    List<dynamic> formalRows = const [];
+    try {
+      var formalQuery = client
+          .from('noc_requests')
+          .select('*, placement_notices(title)');
+      if (!tpView && uid != null) {
+        formalQuery = formalQuery.eq('student_id', uid);
+      }
+      formalRows = await formalQuery.order('created_at', ascending: false);
+    } catch (e) {
+      if (!_isMissingSchemaTableError(e)) {
+        rethrow;
+      }
     }
-    final formalRows = await formalQuery.order('created_at', ascending: false);
 
     // Also include existing NOC documents from internship_documents so existing workflow is preserved
     List<dynamic> docNocRows = const [];
@@ -907,27 +1001,40 @@ class SupabasePlacementRepository implements PlacementRepository {
           );
     }
 
-    final inserted = await client
-        .from('noc_requests')
-        .insert({
-          'student_id': uid,
-          'internship_id': (internshipId != null && internshipId.isNotEmpty) ? internshipId : null,
-          'notice_id': (noticeId != null && noticeId.isNotEmpty) ? noticeId : null,
-          'company_name': companyName.trim(),
-          'opportunity_title':
-              opportunityTitle?.trim().isEmpty == true ? null : opportunityTitle?.trim(),
-          'student_branch': branch,
-          'roll_number': roll,
-          'student_remarks':
-              studentRemarks?.trim().isEmpty == true ? null : studentRemarks?.trim(),
-          'document_name': docName,
-          'document_path': docPath,
-          'status': 'pending',
-        })
-        .select()
-        .single();
+    final Map<String, dynamic> inserted;
+    try {
+      inserted = Map<String, dynamic>.from(
+        await client
+            .from('noc_requests')
+            .insert({
+              'student_id': uid,
+              'internship_id':
+                  (internshipId != null && internshipId.isNotEmpty)
+                      ? internshipId
+                      : null,
+              'notice_id':
+                  (noticeId != null && noticeId.isNotEmpty) ? noticeId : null,
+              'company_name': companyName.trim(),
+              'opportunity_title': opportunityTitle?.trim().isEmpty == true
+                  ? null
+                  : opportunityTitle?.trim(),
+              'student_branch': branch,
+              'roll_number': roll,
+              'student_remarks': studentRemarks?.trim().isEmpty == true
+                  ? null
+                  : studentRemarks?.trim(),
+              'document_name': docName,
+              'document_path': docPath,
+              'status': 'pending',
+            })
+            .select()
+            .single(),
+      );
+    } catch (e) {
+      _rethrowFriendlySchemaError(e, 'noc_requests');
+    }
 
-    return NocRequest.fromMap(Map<String, dynamic>.from(inserted));
+    return NocRequest.fromMap(inserted);
   }
 
   @override
