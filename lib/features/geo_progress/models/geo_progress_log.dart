@@ -32,15 +32,17 @@ class GeoProgressLog {
   });
 
   factory GeoProgressLog.fromJson(Map<String, dynamic> j) => GeoProgressLog(
-    id: j['id'] as String?,
-    clientRef: j['client_ref'] as String,
-    internshipId: j['internship_id'] as String,
-    progressPercent: (j['progress_percent'] ?? j['percent']) as int,
-    taskSummary: (j['task_summary'] ?? j['note']) as String,
+    id: j['id']?.toString(),
+    clientRef: (j['client_ref'] ?? j['id'] ?? '').toString(),
+    internshipId: (j['internship_id'] ?? '').toString(),
+    progressPercent: ((j['progress_percent'] ?? j['percent']) as num?)?.toInt() ?? 0,
+    taskSummary: (j['task_summary'] ?? j['note'] ?? '').toString(),
     latitude: (j['latitude'] as num?)?.toDouble(),
     longitude: (j['longitude'] as num?)?.toDouble(),
     accuracyM: (j['accuracy_m'] as num?)?.toDouble(),
-    capturedAt: DateTime.parse((j['captured_at'] ?? j['created_at']) as String),
+    capturedAt:
+        DateTime.tryParse((j['captured_at'] ?? j['created_at'] ?? '').toString()) ??
+        DateTime.now(),
     distanceFromSiteM: (j['distance_from_site_m'] as num?)?.toDouble(),
     withinGeofence: j['within_geofence'] as bool?,
     isPendingSync: j['is_pending_sync'] as bool? ?? false,

@@ -47,10 +47,24 @@ class NotificationService implements NotificationDataSource {
         items = rows
             .map<AppNotification>((r) => AppNotification.fromMap(r))
             .toList();
-      } catch (_) {}
+      } catch (_) {
+        try {
+          items = await NotificationCacheService(client: _db).getCached();
+        } catch (_) {}
+      }
     }
 
-    final combined = [...NotificationCacheService.localNotifications, ...items];
+    final byId = <String, AppNotification>{};
+    for (final n in NotificationCacheService.localNotifications) {
+      byId[n.id] = n;
+    }
+    for (final n in items) {
+      byId.putIfAbsent(n.id, () => n);
+    }
+
+    final combined = byId.values.toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
     return combined.map((n) {
       if (NotificationCacheService.isReadLocally(n.id)) {
         return n.copyWith(isRead: true);
