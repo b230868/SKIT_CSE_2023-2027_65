@@ -2,6 +2,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../core/storage/cache_service.dart';
 import '../../../core/supabase_config.dart';
+import '../../../services/analytics_service.dart';
+import '../../../services/notification_cache_service.dart';
+import '../../../services/report_service.dart';
+import '../../../services/sync_coordinator.dart';
 import '../models/app_user.dart';
 
 /// Exception thrown when an email-triggering action is initiated while another is in progress.
@@ -198,8 +202,18 @@ class AuthService {
 
   Future<void> signOut() async {
     try {
+      SyncCoordinator.instance.stop();
+    } catch (_) {}
+    try {
       await CacheService.clearAll();
     } catch (_) {}
+    try {
+      await NotificationCacheService(client: _client).clear();
+    } catch (_) {}
+    try {
+      await AnalyticsService(client: _client).clearCache();
+    } catch (_) {}
+    ReportService.clearCache();
     await _client.auth.signOut();
   }
 

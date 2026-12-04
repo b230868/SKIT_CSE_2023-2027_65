@@ -219,7 +219,8 @@ class GeoProgressService {
           .order('captured_at', ascending: false);
       final logsByRef = {
         for (final row in rows)
-          (row['client_ref'] as String): GeoProgressLog.fromJson(row),
+          (row['client_ref'] ?? row['id'] ?? '').toString():
+              GeoProgressLog.fromJson(row),
       };
       for (final log in pending) {
         logsByRef.putIfAbsent(log.clientRef, () => log);
