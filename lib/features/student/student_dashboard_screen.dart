@@ -6,6 +6,7 @@ import '../../core/widgets/empty_state_widget.dart';
 import '../../core/widgets/status_chip.dart';
 import '../../models/notification_models.dart';
 import '../../models/student_models.dart';
+import '../../screens/student/alerts_screen.dart';
 import '../../services/notification_service.dart';
 import '../../shared/widgets/animated_count_card.dart';
 import '../../shared/widgets/error_state_view.dart';
@@ -145,6 +146,21 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
       appBar: AppBar(
         title: const Text('Prashikshan'),
         actions: [
+          IconButton(
+            tooltip: 'Progress & Milestone Alerts',
+            icon: const Icon(Icons.warning_amber_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => AlertsScreen(
+                  onOpenInternship: (id) => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => InternshipDetailScreen(internshipId: id),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: 'My Reports & Analytics',
             icon: const Icon(Icons.bar_chart_outlined),

@@ -349,10 +349,12 @@ class _InternshipDetailScreenState extends State<InternshipDetailScreen> {
                       Expanded(
                         child: Text(
                           i.title,
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 24,
                             fontWeight: FontWeight.w800,
-                            color: AppTheme.ink,
+                            color: Theme.of(context).brightness == Brightness.dark
+                                ? Colors.white
+                                : AppTheme.ink,
                           ),
                         ),
                       ),
@@ -362,7 +364,12 @@ class _InternshipDetailScreenState extends State<InternshipDetailScreen> {
                   const SizedBox(height: 4),
                   Text(
                     i.companyName,
-                    style: TextStyle(fontSize: 15, color: Colors.grey.shade700),
+                    style: TextStyle(
+                      fontSize: 15,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? Colors.grey.shade400
+                          : Colors.grey.shade700,
+                    ),
                   ),
                   const SizedBox(height: 10),
                   if (i.status == 'pending')
@@ -419,9 +426,15 @@ class _InternshipDetailScreenState extends State<InternshipDetailScreen> {
                   Container(
                     padding: const EdgeInsets.all(16),
                     decoration: BoxDecoration(
-                      color: Colors.white,
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFF1E293B)
+                          : Colors.white,
                       borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.grey.shade300),
+                      border: Border.all(
+                        color: Theme.of(context).brightness == Brightness.dark
+                            ? Colors.grey.shade800
+                            : Colors.grey.shade300,
+                      ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,

@@ -91,6 +91,7 @@ class ReportService {
     required int approved,
     required int pending,
     required int rejected,
+    int completed = 0,
     required Map<String, int> docs,
     required List<ProgressPoint> history,
     required String? name,
@@ -107,6 +108,7 @@ class ReportService {
       approved: approved,
       pending: pending,
       rejected: rejected,
+      completed: completed,
       documentsUploaded: docs.values.fold<int>(0, (a, b) => a + b),
       latestProgress: latest,
       documentsByType: docs,
@@ -132,6 +134,7 @@ class ReportService {
       approved: _int(j['approved']),
       pending: _int(j['pending']),
       rejected: _int(j['rejected']),
+      completed: _int(j['completed']),
       docs: _countMap(j['documents_by_type']),
       history: history,
       name: j['student_name'] as String?,
@@ -142,10 +145,82 @@ class ReportService {
 
   // ---------- fallback path ----------
 
+  String _docCategoryFromName(String fileName) {
+    final lower = fileName.toLowerCase();
+    if (lower.endsWith('.pdf')) return 'pdf';
+    if (lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg')) {
+      return 'image';
+    }
+    if (lower.endsWith('.docx')) return 'docx';
+    if (lower.endsWith('.doc')) return 'doc';
+    return 'other';
+  }
+
   Future<ReportSummary> _fromTables(String uid) async {
-    final apps = await _db.from('applications').select('status').eq('student_id', uid);
-    final docRows = await _db.from('documents').select('doc_type').eq('student_id', uid);
-    final progRows = await _db.from('progress_logs').select().eq('student_id', uid);
+    List<dynamic> apps = const [];
+    try {
+      apps = await _db.from('internships').select('status, progress').eq('student_id', uid);
+    } catch (_) {
+      apps = await _db.from('applications').select('status').eq('student_id', uid);
+    }
+
+    final docs = <String, int>{};
+    try {
+      final canonicalDocs = await _db
+          .from('internship_documents')
+          .select('file_name')
+          .eq('student_id', uid);
+      for (final d in canonicalDocs) {
+        final type = _docCategoryFromName((d['file_name'] ?? '').toString());
+        docs[type] = (docs[type] ?? 0) + 1;
+      }
+    } catch (_) {}
+
+    if (docs.isEmpty) {
+      try {
+        final docRows = await _db
+            .from('documents')
+            .select('doc_type')
+            .eq('student_id', uid);
+        for (final d in docRows) {
+          final type = (d['doc_type'] ?? 'other').toString();
+          docs[type] = (docs[type] ?? 0) + 1;
+        }
+      } catch (_) {}
+    }
+
+    final history = <ProgressPoint>[];
+    try {
+      final updateRows = await _db
+          .from('progress_updates')
+          .select('percent, captured_at, created_at')
+          .eq('student_id', uid)
+          .order('captured_at', ascending: true);
+      for (int i = 0; i < updateRows.length; i++) {
+        final r = Map<String, dynamic>.from(updateRows[i]);
+        history.add(
+          ProgressPoint(
+            weekNo: i + 1,
+            progress: _int(r['percent']),
+            recordedAt: _date(r['captured_at'] ?? r['created_at']),
+          ),
+        );
+      }
+    } catch (_) {}
+
+    if (history.isEmpty) {
+      try {
+        final progRows = await _db
+            .from('progress_logs')
+            .select()
+            .eq('student_id', uid);
+        for (final r in progRows) {
+          history.add(_point(Map<String, dynamic>.from(r)));
+        }
+      } catch (_) {}
+    }
 
     String? name;
     var unread = 0;
@@ -163,21 +238,16 @@ class ReportService {
       // Profile or notification tables unavailable: the rest of the report still works.
     }
 
-    int count(String status) => apps.where((a) => a['status'] == status).length;
-
-    final docs = <String, int>{};
-    for (final d in docRows) {
-      final type = (d['doc_type'] ?? 'other').toString();
-      docs[type] = (docs[type] ?? 0) + 1;
-    }
-    final history =
-        progRows.map<ProgressPoint>((r) => _point(Map<String, dynamic>.from(r))).toList();
+    int count(String status) => apps
+        .where((a) => (a['status'] ?? '').toString().toLowerCase() == status)
+        .length;
 
     return _build(
       total: apps.length,
-      approved: count('approved'),
+      approved: count('approved') + count('active'),
       pending: count('pending'),
       rejected: count('rejected'),
+      completed: count('completed'),
       docs: docs,
       history: history,
       name: name,
