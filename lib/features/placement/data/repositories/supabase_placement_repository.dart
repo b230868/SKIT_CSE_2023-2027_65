@@ -286,7 +286,7 @@ class SupabasePlacementRepository implements PlacementRepository {
     }
 
     final list = <PlacementNotice>[];
-    for (final r in rows as List) {
+    for (final r in rows) {
       final map = Map<String, dynamic>.from(r as Map);
       final id = map['id']?.toString() ?? '';
       final notice = PlacementNotice.fromMap(map, isRead: readIds.contains(id));
@@ -875,7 +875,7 @@ class SupabasePlacementRepository implements PlacementRepository {
     } catch (_) {}
 
     final studentIds = <String>{};
-    for (final r in formalRows as List) {
+    for (final r in formalRows) {
       final sid = r['student_id']?.toString();
       if (sid != null) studentIds.add(sid);
     }
