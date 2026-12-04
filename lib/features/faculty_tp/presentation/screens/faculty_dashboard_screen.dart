@@ -346,10 +346,6 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
 
                 childAspectRatio: crossAxisCount == 1 ? 2.4 : 1.4,
 
-
-
-                childAspectRatio: 1.4,
-
                 children: statItems
                     .map(
                       (item) => KpiMetricCard(
