@@ -152,37 +152,19 @@ class _StudentPlacementsHubScreenState extends State<StudentPlacementsHubScreen>
 
   Widget _buildSectionErrorBanner(String message) {
     return Card(
-      color: const Color(0xFFFEF2F2),
       child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Row(
+        padding: const EdgeInsets.all(16),
+        child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Icon(Icons.warning_amber_rounded, color: Color(0xFFDC2626)),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    message,
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Color(0xFF7F1D1D),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  TextButton.icon(
-                    style: TextButton.styleFrom(
-                      padding: EdgeInsets.zero,
-                      minimumSize: const Size(60, 28),
-                    ),
-                    onPressed: _loadAll,
-                    icon: const Icon(Icons.refresh, size: 16),
-                    label: const Text('Retry'),
-                  ),
-                ],
-              ),
+            Text(
+              message,
+              style: const TextStyle(color: AppTheme.slateMuted),
+            ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: _loadAll,
+              child: const Text('Try Again'),
             ),
           ],
         ),

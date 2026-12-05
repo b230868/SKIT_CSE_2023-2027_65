@@ -25,8 +25,6 @@ class _TpQueriesFaqsScreenState extends State<TpQueriesFaqsScreen>
   List<String> _branches = [];
   bool _loading = true;
   String? _error;
-  String? _queriesError;
-  String? _faqsError;
 
   String _queryStatusFilter = 'all';
   String _queryCategoryFilter = 'all';
@@ -59,49 +57,27 @@ class _TpQueriesFaqsScreenState extends State<TpQueriesFaqsScreen>
     setState(() {
       _loading = true;
       _error = null;
-      _queriesError = null;
-      _faqsError = null;
     });
-
-    List<StudentQuery> queries = [];
-    List<TpFaq> faqs = [];
-    List<String> branches = [];
-    String? queriesErr;
-    String? faqsErr;
-
-    await Future.wait([
-      _repo
-          .getQueries(tpView: true)
-          .then((v) => queries = v)
-          .catchError((Object e) {
-            queriesErr = '$e';
-            return <StudentQuery>[];
-          }),
-      _repo
-          .getFaqs(includeInactive: true)
-          .then((v) => faqs = v)
-          .catchError((Object e) {
-            faqsErr = '$e';
-            return <TpFaq>[];
-          }),
-      _repo
-          .getAvailableBranches()
-          .then((v) => branches = v)
-          .catchError((_) => <String>[]),
-    ]);
-
-    if (!mounted) return;
-    setState(() {
-      _queries = queries;
-      _faqs = faqs;
-      _branches = branches;
-      _queriesError = queriesErr;
-      _faqsError = faqsErr;
-      _error = (queriesErr != null && faqsErr != null)
-          ? 'Unable to load queries & FAQs: $queriesErr'
-          : null;
-      _loading = false;
-    });
+    try {
+      final results = await Future.wait([
+        _repo.getQueries(tpView: true),
+        _repo.getFaqs(includeInactive: true),
+        _repo.getAvailableBranches(),
+      ]);
+      if (!mounted) return;
+      setState(() {
+        _queries = results[0] as List<StudentQuery>;
+        _faqs = results[1] as List<TpFaq>;
+        _branches = results[2] as List<String>;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = 'Unable to load queries & FAQs: $e';
+        _loading = false;
+      });
+    }
   }
 
   List<StudentQuery> get _filteredQueries {
@@ -765,20 +741,13 @@ class _TpQueriesFaqsScreenState extends State<TpQueriesFaqsScreen>
         ),
         const Divider(height: 1),
         Expanded(
-          child: _queriesError != null
-              ? EmptyStateWidget(
-                  icon: Icons.error_outline,
-                  title: 'Could not load student queries',
-                  message: _queriesError!,
-                  onRetry: _load,
+          child: list.isEmpty
+              ? const EmptyStateWidget(
+                  icon: Icons.question_answer_outlined,
+                  title: 'No matching queries',
+                  message: 'Student questions about placements, eligibility, or NOCs will appear here.',
                 )
-              : list.isEmpty
-                  ? const EmptyStateWidget(
-                      icon: Icons.question_answer_outlined,
-                      title: 'No matching queries',
-                      message: 'Student questions about placements, eligibility, or NOCs will appear here.',
-                    )
-                  : RefreshIndicator(
+              : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView.builder(
                     padding: const EdgeInsets.all(16),
@@ -886,26 +855,19 @@ class _TpQueriesFaqsScreenState extends State<TpQueriesFaqsScreen>
         ),
         const Divider(height: 1),
         Expanded(
-          child: _faqsError != null
+          child: list.isEmpty
               ? EmptyStateWidget(
-                  icon: Icons.error_outline,
-                  title: 'Could not load FAQs',
-                  message: _faqsError!,
-                  onRetry: _load,
+                  icon: Icons.quiz_outlined,
+                  title: 'No FAQs yet',
+                  message:
+                      'Add answers to common questions (NOC, eligibility, deadlines) so students get instant answers.',
+                  action: FilledButton.icon(
+                    onPressed: () => _showFaqEditor(),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Add First FAQ'),
+                  ),
                 )
-              : list.isEmpty
-                  ? EmptyStateWidget(
-                      icon: Icons.quiz_outlined,
-                      title: 'No FAQs yet',
-                      message:
-                          'Add answers to common questions (NOC, eligibility, deadlines) so students get instant answers.',
-                      action: FilledButton.icon(
-                        onPressed: () => _showFaqEditor(),
-                        icon: const Icon(Icons.add),
-                        label: const Text('Add First FAQ'),
-                      ),
-                    )
-                  : RefreshIndicator(
+              : RefreshIndicator(
                   onRefresh: _load,
                   child: ListView.builder(
                     padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
