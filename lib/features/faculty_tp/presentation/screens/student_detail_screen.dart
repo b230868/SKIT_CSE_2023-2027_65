@@ -8,6 +8,7 @@ import '../../../../services/notification_service.dart';
 import '../../../geo_progress/models/geo_progress_log.dart';
 import '../../../geo_progress/services/geo_progress_service.dart';
 import '../../../internship/models/internship.dart';
+import '../../../itr/data/repositories/supabase_itr_repository.dart';
 import '../../../itr/data/services/itr_service.dart';
 import '../../data/models/student_monitoring_detail.dart';
 import '../../data/repositories/student_monitoring_repository_factory.dart';
@@ -1521,30 +1522,37 @@ class _StudentDetailScreenState extends State<StudentDetailScreen>
 
     try {
       // 1. Submit review via ItrService
-      await ItrService().reviewItr(
+      final itrService = ItrService();
+      await itrService.reviewItr(
         itrId: targetItrId,
         status: newStatus,
         remarks: remarks,
         reviewerName: 'Faculty Mentor',
       );
 
-      // 2. Dispatch student notification explicitly
-      final title = detail.itrProjectTitle ??
-          detail.internshipTitle ??
-          'Industrial Training Report';
-      final notifTitle = isApprove ? 'ITR Approved' : 'ITR Rejected';
-      final notifBody = isApprove
-          ? 'Your Industrial Training Report (ITR) for $title has been approved by your Faculty Mentor.'
-          : 'Your Industrial Training Report (ITR) for $title was rejected by your Faculty Mentor.${remarks.isNotEmpty ? ' Remarks: $remarks' : ''}';
+      // 2. Fallback notification when using non-Supabase repos or synthetic IDs
+      // without an underlying itrs/internships row.
+      final handledBySupabaseRepo = itrService.repository
+              is SupabaseItrRepository &&
+          (detail.itrId != null || detail.internshipId != null);
+      if (!handledBySupabaseRepo) {
+        final title = detail.itrProjectTitle ??
+            detail.internshipTitle ??
+            'Industrial Training Report';
+        final notifTitle = isApprove ? 'ITR Approved' : 'ITR Rejected';
+        final notifBody = isApprove
+            ? 'Your Industrial Training Report (ITR) for $title has been approved by your Faculty Mentor.'
+            : 'Your Industrial Training Report (ITR) for $title was rejected by your Faculty Mentor.${remarks.isNotEmpty ? ' Remarks: $remarks' : ''}';
 
-      final recipientStudentId = detail.userId ?? detail.studentId;
-      await NotificationService.notifyStudent(
-        studentId: recipientStudentId,
-        title: notifTitle,
-        body: notifBody,
-        type: 'document',
-        internshipId: detail.internshipId,
-      );
+        final recipientStudentId = detail.userId ?? detail.studentId;
+        await NotificationService.notifyStudent(
+          studentId: recipientStudentId,
+          title: notifTitle,
+          body: notifBody,
+          type: isApprove ? 'itr_approved' : 'itr_rejected',
+          internshipId: detail.internshipId,
+        );
+      }
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

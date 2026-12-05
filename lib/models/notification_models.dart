@@ -40,7 +40,9 @@ class AppNotification {
       type: (m['type'] ?? 'general') as String,
       isRead: (m['is_read'] ?? false) as bool,
       createdAt: DateTime.parse(m['created_at'] as String),
-      applicationId: (m['internship_id'] ?? m['application_id']) as String?,
+      applicationId:
+          (m['internship_id'] ?? m['application_id']) as String? ??
+          ((refType == 'internship' || refType == 'itr') ? refId : null),
       noticeId: m['notice_id']?.toString() ??
           (refType == 'placement_notice' ? refId : null),
       queryId: m['query_id']?.toString() ??

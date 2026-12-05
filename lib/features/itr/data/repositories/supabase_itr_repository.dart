@@ -386,15 +386,7 @@ class SupabaseItrRepository implements ItrRepository {
 
   @override
   Future<void> updateItrStatus(String id, String status) async {
-    Map<String, dynamic>? itrRow;
-    try {
-      itrRow = await _client
-          .from('itrs')
-          .select('id, student_id, internship_id, internship_title, remarks')
-          .or('id.eq.$id,internship_id.eq.$id')
-          .maybeSingle();
-    } catch (_) {}
-
+    final itrRow = await _findItrRow(id);
     final targetId = itrRow != null ? itrRow['id'].toString() : id;
 
     await _client
@@ -402,30 +394,119 @@ class SupabaseItrRepository implements ItrRepository {
         .update({'status': status})
         .eq('id', targetId);
 
-    try {
-      final isApproved = status.toLowerCase() == 'approved' || status.toLowerCase() == 'verified';
-      final isRejected = status.toLowerCase() == 'rejected';
-      if (isApproved || isRejected) {
-        final studentId = itrRow?['student_id']?.toString();
-        final internshipId = itrRow?['internship_id']?.toString();
-        final title = itrRow?['internship_title']?.toString() ?? 'Industrial Training Report';
-        final rem = itrRow?['remarks']?.toString();
+    await _notifyItrStatusChange(
+      itrOrInternshipId: id,
+      status: status,
+      remarks: itrRow?['remarks']?.toString(),
+      knownItrRow: itrRow,
+    );
+  }
 
-        if (studentId != null) {
-          final notifTitle = isApproved ? 'ITR Approved' : 'ITR Rejected';
-          final notifBody = isApproved
-              ? 'Your Industrial Training Report (ITR) for $title has been approved by your Faculty Mentor.'
-              : 'Your Industrial Training Report (ITR) for $title was rejected by your Faculty Mentor.${rem != null && rem.trim().isNotEmpty ? ' Remarks: $rem' : ''}';
+  Future<Map<String, dynamic>?> _findItrRow(String itrOrInternshipId) async {
+    for (final cols in const [
+      'id, student_id, internship_id, project_title, remarks',
+      'id, student_id, internship_id',
+    ]) {
+      try {
+        final byId = await _client
+            .from('itrs')
+            .select(cols)
+            .eq('id', itrOrInternshipId)
+            .maybeSingle();
+        if (byId != null) return Map<String, dynamic>.from(byId);
 
-          await NotificationService.notifyStudent(
-            studentId: studentId,
-            title: notifTitle,
-            body: notifBody,
-            type: 'document',
-            internshipId: internshipId,
-          );
+        final byInternship = await _client
+            .from('itrs')
+            .select(cols)
+            .eq('internship_id', itrOrInternshipId)
+            .limit(1)
+            .maybeSingle();
+        if (byInternship != null) {
+          return Map<String, dynamic>.from(byInternship);
         }
+        return null;
+      } catch (_) {
+        // Try next column projection if project_title/remarks isn't present
       }
+    }
+    return null;
+  }
+
+  Future<void> _notifyItrStatusChange({
+    required String itrOrInternshipId,
+    required String status,
+    String? remarks,
+    Map<String, dynamic>? knownItrRow,
+  }) async {
+    try {
+      final normalized = status.toLowerCase().trim();
+      final isApproved = normalized == 'approved' || normalized == 'verified';
+      final isRejected = normalized == 'rejected';
+      final isChangesRequested = normalized == 'changes_requested';
+      if (!isApproved && !isRejected && !isChangesRequested) return;
+
+      final itrRow = knownItrRow ?? await _findItrRow(itrOrInternshipId);
+      String? studentId = itrRow?['student_id']?.toString();
+      String? internshipId = itrRow?['internship_id']?.toString();
+      String? title = itrRow?['project_title']?.toString();
+
+      final lookupInternshipId = internshipId ?? itrOrInternshipId;
+      try {
+        final internRow = await _client
+            .from('internships')
+            .select('id, student_id, title, internship_title, company_name')
+            .eq('id', lookupInternshipId)
+            .maybeSingle();
+        if (internRow != null) {
+          internshipId ??= internRow['id']?.toString();
+          studentId ??= internRow['student_id']?.toString();
+          final rawTitle =
+              internRow['internship_title'] ??
+              internRow['title'] ??
+              internRow['company_name'];
+          if ((title == null || title.trim().isEmpty) && rawTitle != null) {
+            title = rawTitle.toString();
+          }
+        }
+      } catch (_) {}
+
+      if (studentId == null || studentId.isEmpty) return;
+
+      final cleanTitle =
+          (title != null && title.trim().isNotEmpty)
+              ? title.trim()
+              : 'Industrial Training Report';
+      final cleanRemarks = remarks?.trim() ?? '';
+
+      final String notifTitle;
+      final String notifBody;
+      final String notifType;
+
+      if (isApproved) {
+        notifTitle = 'ITR Approved';
+        notifBody =
+            'Your Industrial Training Report (ITR) for $cleanTitle has been approved by your Faculty Mentor.${cleanRemarks.isNotEmpty ? ' Remarks: $cleanRemarks' : ''}';
+        notifType = 'itr_approved';
+      } else if (isRejected) {
+        notifTitle = 'ITR Rejected';
+        notifBody =
+            'Your Industrial Training Report (ITR) for $cleanTitle was rejected by your Faculty Mentor.${cleanRemarks.isNotEmpty ? ' Remarks: $cleanRemarks' : ''}';
+        notifType = 'itr_rejected';
+      } else {
+        notifTitle = 'ITR Changes Requested';
+        notifBody =
+            'Changes were requested for your Industrial Training Report (ITR) for $cleanTitle.${cleanRemarks.isNotEmpty ? ' Feedback: $cleanRemarks' : ''}';
+        notifType = 'itr_changes_requested';
+      }
+
+      await NotificationService.notifyStudent(
+        studentId: studentId,
+        title: notifTitle,
+        body: notifBody,
+        type: notifType,
+        internshipId: internshipId,
+        client: _client,
+      );
     } catch (_) {}
   }
 
@@ -742,15 +823,7 @@ class SupabaseItrRepository implements ItrRepository {
       updates['reviewer_name'] = reviewerName.trim();
     }
 
-    Map<String, dynamic>? itrRow;
-    try {
-      itrRow = await _client
-          .from('itrs')
-          .select('id, student_id, internship_id, internship_title')
-          .or('id.eq.$itrId,internship_id.eq.$itrId')
-          .maybeSingle();
-    } catch (_) {}
-
+    final itrRow = await _findItrRow(itrId);
     final targetId = itrRow != null ? itrRow['id'].toString() : itrId;
 
     await _client
@@ -758,31 +831,13 @@ class SupabaseItrRepository implements ItrRepository {
         .update(updates)
         .eq('id', targetId);
 
-    // Notify student about approval/rejection of their submitted ITR
-    try {
-      final isApproved = status.toLowerCase() == 'approved' || status.toLowerCase() == 'verified';
-      final isRejected = status.toLowerCase() == 'rejected';
-      if (isApproved || isRejected) {
-        final studentId = itrRow?['student_id']?.toString();
-        final internshipId = itrRow?['internship_id']?.toString();
-        final title = itrRow?['internship_title']?.toString() ?? 'Industrial Training Report';
-
-        if (studentId != null) {
-          final notifTitle = isApproved ? 'ITR Approved' : 'ITR Rejected';
-          final notifBody = isApproved
-              ? 'Your Industrial Training Report (ITR) for $title has been approved by your Faculty Mentor.'
-              : 'Your Industrial Training Report (ITR) for $title was rejected by your Faculty Mentor.${remarks.trim().isNotEmpty ? ' Remarks: $remarks' : ''}';
-
-          await NotificationService.notifyStudent(
-            studentId: studentId,
-            title: notifTitle,
-            body: notifBody,
-            type: 'document',
-            internshipId: internshipId,
-          );
-        }
-      }
-    } catch (_) {}
+    // Notify student about approval/rejection/changes requested of their ITR
+    await _notifyItrStatusChange(
+      itrOrInternshipId: itrId,
+      status: status,
+      remarks: remarks,
+      knownItrRow: itrRow,
+    );
   }
 
   @override

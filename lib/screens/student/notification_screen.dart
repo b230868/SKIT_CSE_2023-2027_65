@@ -12,6 +12,9 @@ import 'alerts_screen.dart';
 IconData _iconFor(String type) => switch (type.toLowerCase()) {
       'application' => Icons.assignment_turned_in_outlined,
       'document' => Icons.description_outlined,
+      'itr_approved' => Icons.check_circle_outline,
+      'itr_rejected' => Icons.cancel_outlined,
+      'itr_changes_requested' => Icons.edit_note_outlined,
       'progress' => Icons.timeline,
       'alert' => Icons.warning_amber_rounded,
       'placement' => Icons.campaign_outlined,
