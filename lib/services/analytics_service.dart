@@ -4,6 +4,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../models/notification_models.dart';
+import 'report_service.dart';
 
 /// Report data plus a flag telling the UI whether it came from the offline cache.
 class AnalyticsResult {
@@ -44,8 +45,7 @@ class NotificationSummary {
 }
 
 /// Loads student analytics and the notification summary from Supabase and
-/// keeps an offline copy in Hive. The screens call this instead of talking to
-/// Supabase and Hive directly.
+/// keeps a per-user, per-internship offline copy in Hive.
 class AnalyticsService {
   AnalyticsService({SupabaseClient? client})
       : _client = client ?? Supabase.instance.client;
@@ -53,8 +53,26 @@ class AnalyticsService {
   final SupabaseClient _client;
 
   static const _boxName = 'progress_analytics_cache';
-  static const _reportKey = 'student_analytics';
-  static const _summaryKey = 'notification_summary';
+  static const _legacyReportKey = 'student_analytics';
+  static const _legacySummaryKey = 'notification_summary';
+
+  String? get _uid {
+    try {
+      return _client.auth.currentUser?.id;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _scopedReportKey({String? internshipId}) {
+    final uid = _uid ?? 'anon';
+    final scope = (internshipId != null && internshipId.isNotEmpty)
+        ? internshipId
+        : 'all';
+    return 'student_analytics:$uid:$scope';
+  }
+
+  String _scopedSummaryKey() => 'notification_summary:${_uid ?? 'anon'}';
 
   Future<Box?> _box() async {
     try {
@@ -63,6 +81,17 @@ class AnalyticsService {
           : await Hive.openBox(_boxName);
     } catch (_) {
       return null;
+    }
+  }
+
+  Future<void> _purgeLegacyUnscopedKeys() async {
+    final box = await _box();
+    if (box == null) return;
+    if (box.containsKey(_legacyReportKey)) {
+      await box.delete(_legacyReportKey);
+    }
+    if (box.containsKey(_legacySummaryKey)) {
+      await box.delete(_legacySummaryKey);
     }
   }
 
@@ -82,41 +111,87 @@ class AnalyticsService {
     await box?.put(key, jsonEncode(data));
   }
 
+  Future<void> _deleteCacheKey(String key) async {
+    final box = await _box();
+    await box?.delete(key);
+  }
+
+  bool _isEmptySummary(ReportSummary s) =>
+      s.totalApplications == 0 &&
+      s.progressHistory.isEmpty &&
+      s.documentsUploaded == 0 &&
+      s.totalNotifications == 0;
+
   /// Student report (applications, documents, progress history, notification
-  /// statistics). Falls back to the cached copy when offline; returns null if
-  /// there is neither a connection nor a cached copy.
-  Future<AnalyticsResult?> loadReport() async {
+  /// statistics) scoped to [internshipId] when provided.
+  ///
+  /// Uses live Supabase data first (RPC or direct table queries). Only falls
+  /// back to the scoped Hive offline cache when live queries fail, and never
+  /// fabricates fake sample metrics when no data exists.
+  Future<AnalyticsResult?> loadReport({String? internshipId}) async {
+    await _purgeLegacyUnscopedKeys();
+    final cacheKey = _scopedReportKey(internshipId: internshipId);
+    final hasScopedInternship =
+        internshipId != null && internshipId.isNotEmpty;
+
+    if (!hasScopedInternship) {
+      try {
+        final res = await _client.rpc('get_student_analytics');
+        final map = Map<String, dynamic>.from(res as Map);
+        final summary = ReportSummary.fromMap(map);
+        if (_isEmptySummary(summary)) {
+          await _deleteCacheKey(cacheKey);
+        } else {
+          await _writeCache(cacheKey, map);
+        }
+        return AnalyticsResult(summary);
+      } catch (_) {}
+    }
+
     try {
-      final res = await _client.rpc('get_student_analytics');
-      final map = Map<String, dynamic>.from(res as Map);
-      await _writeCache(_reportKey, map);
-      return AnalyticsResult(ReportSummary.fromMap(map));
+      final summary = await ReportService(client: _client).studentSummary(
+        force: true,
+        internshipId: hasScopedInternship ? internshipId : null,
+      );
+      if (_isEmptySummary(summary)) {
+        await _deleteCacheKey(cacheKey);
+      } else {
+        await _writeCache(cacheKey, summary.toMap());
+      }
+      return AnalyticsResult(summary);
     } catch (_) {
-      final cached = await _readCache(_reportKey);
+      final cached = await _readCache(cacheKey);
       if (cached != null) {
         return AnalyticsResult(ReportSummary.fromMap(cached), fromCache: true);
       }
-      return AnalyticsResult(ReportSummary.sample(), fromCache: true);
+      return null;
     }
   }
 
   /// Unread count and per-type counts (bell badge, filters).
   Future<NotificationSummary?> loadNotificationSummary() async {
+    await _purgeLegacyUnscopedKeys();
+    final key = _scopedSummaryKey();
     try {
       final res = await _client.rpc('get_notification_summary');
       final map = Map<String, dynamic>.from(res as Map);
-      await _writeCache(_summaryKey, map);
+      await _writeCache(key, map);
       return NotificationSummary.fromMap(map);
     } catch (_) {
-      final cached = await _readCache(_summaryKey);
+      final cached = await _readCache(key);
       return cached == null ? null : NotificationSummary.fromMap(cached);
     }
   }
 
-  /// Call on sign-out so the next user never sees this user's cached data.
-  Future<void> clearCache() async {
+  /// Deletes offline cached analytics data (all cached entries when
+  /// [internshipId] is omitted, or only the selected internship's entry).
+  Future<void> clearCache({String? internshipId}) async {
     final box = await _box();
-    await box?.delete(_reportKey);
-    await box?.delete(_summaryKey);
+    if (internshipId != null && internshipId.isNotEmpty) {
+      await box?.delete(_scopedReportKey(internshipId: internshipId));
+      return;
+    }
+    await box?.clear();
+    ReportService.clearCache();
   }
 }
