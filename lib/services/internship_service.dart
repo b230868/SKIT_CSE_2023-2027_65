@@ -53,10 +53,23 @@ class InternshipService {
 
   // Get all internships for a specific student
   Future<List<Internship>> getStudentInternships(String studentId) async {
+    final keys = <String>[studentId];
+    try {
+      final sRow = await _client
+          .from('students')
+          .select('id, user_id')
+          .or('id.eq.$studentId,user_id.eq.$studentId')
+          .maybeSingle();
+      final sid = sRow?['id']?.toString();
+      final uid = sRow?['user_id']?.toString();
+      if (sid != null && sid.isNotEmpty && !keys.contains(sid)) keys.add(sid);
+      if (uid != null && uid.isNotEmpty && !keys.contains(uid)) keys.add(uid);
+    } catch (_) {}
+
     final response = await _client
         .from('internships')
         .select()
-        .eq('student_id', studentId);
+        .inFilter('student_id', keys);
     return (response as List).map((e) => Internship.fromMap(e)).toList();
   }
 

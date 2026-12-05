@@ -156,6 +156,7 @@ class SupabaseApprovalRepository implements ApprovalRepository {
     final statusStr = isApproved ? 'approved' : 'rejected';
 
     // 1. Sync with ITR table if an ITR exists for this internship
+    var syncedItr = false;
     try {
       final updates = <String, dynamic>{
         'status': statusStr,
@@ -164,38 +165,64 @@ class SupabaseApprovalRepository implements ApprovalRepository {
       if (currentUserId != null) updates['reviewer_id'] = currentUserId;
       if (remarks != null && remarks.isNotEmpty) updates['remarks'] = remarks;
 
-      await client
+      final updatedItrs = await client
           .from('itrs')
           .update(updates)
-          .eq('internship_id', internshipId);
+          .eq('internship_id', internshipId)
+          .select('id');
+      syncedItr = (updatedItrs as List).isNotEmpty;
     } catch (_) {
       // Non-blocking if ITR row does not exist for this internship
     }
 
     // 2. Fetch internship details & student ID to send student notification
     try {
-      final internRow = await client
-          .from('internships')
-          .select('student_id, title, company_name')
-          .eq('id', internshipId)
-          .maybeSingle();
+      Map<String, dynamic>? internRow;
+      try {
+        final res = await client
+            .from('internships')
+            .select('student_id, title, internship_title, company_name')
+            .eq('id', internshipId)
+            .maybeSingle();
+        if (res != null) internRow = Map<String, dynamic>.from(res);
+      } catch (_) {
+        final res = await client
+            .from('internships')
+            .select('student_id, title, company_name')
+            .eq('id', internshipId)
+            .maybeSingle();
+        if (res != null) internRow = Map<String, dynamic>.from(res);
+      }
 
       if (internRow != null && internRow['student_id'] != null) {
         final studentId = internRow['student_id'].toString();
-        final title = internRow['title']?.toString() ??
-            internRow['company_name']?.toString() ??
-            'Industrial Training Report';
+        final rawTitle =
+            internRow['title'] ??
+            internRow['internship_title'] ??
+            internRow['company_name'];
+        final title =
+            (rawTitle != null && rawTitle.toString().trim().isNotEmpty)
+                ? rawTitle.toString().trim()
+                : (syncedItr ? 'Industrial Training Report' : 'Internship');
 
-        final notifTitle = isApproved ? 'ITR Approved' : 'ITR Rejected';
-        final notifBody = isApproved
-            ? 'Your Industrial Training Report (ITR) for $title has been approved by your Faculty Mentor.'
-            : 'Your Industrial Training Report (ITR) for $title was rejected by your Faculty Mentor.${remarks != null && remarks.isNotEmpty ? ' Remarks: $remarks' : ''}';
+        final notifTitle = syncedItr
+            ? (isApproved ? 'ITR Approved' : 'ITR Rejected')
+            : (isApproved ? 'Internship Approved' : 'Internship Rejected');
+        final notifBody = syncedItr
+            ? (isApproved
+                ? 'Your Industrial Training Report (ITR) for $title has been approved by your Faculty Mentor.'
+                : 'Your Industrial Training Report (ITR) for $title was rejected by your Faculty Mentor.${remarks != null && remarks.isNotEmpty ? ' Remarks: $remarks' : ''}')
+            : (isApproved
+                ? 'Your internship application for $title has been approved.'
+                : 'Your internship application for $title was rejected.${remarks != null && remarks.isNotEmpty ? ' Remarks: $remarks' : ''}');
 
         await NotificationService.notifyStudent(
           studentId: studentId,
           title: notifTitle,
           body: notifBody,
-          type: isApproved ? 'itr_approved' : 'itr_rejected',
+          type: syncedItr
+              ? (isApproved ? 'itr_approved' : 'itr_rejected')
+              : 'application',
           internshipId: internshipId,
           client: client,
         );

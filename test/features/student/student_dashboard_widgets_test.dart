@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:prashikshan/core/theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -552,5 +553,66 @@ void main() {
       );
       expect(find.text('See all notifications'), findsOneWidget);
     });
+
+    testWidgets(
+      'opens quick preview dialog with AppTheme.light on wide desktop screen and navigates to NotificationScreen',
+      (tester) async {
+        tester.view.physicalSize = const Size(1366, 768);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final notifs = [
+          AppNotification(
+            id: 'n-1',
+            title: 'ITR Approved',
+            body: 'Your ITR was approved by your Faculty Mentor.',
+            type: 'itr_approved',
+            isRead: false,
+            createdAt: DateTime.now().subtract(const Duration(minutes: 5)),
+          ),
+          AppNotification(
+            id: 'n-2',
+            title: 'Internship Approved',
+            body: 'Your internship application for Rolex has been approved.',
+            type: 'application',
+            isRead: false,
+            createdAt: DateTime.now().subtract(const Duration(hours: 1)),
+          ),
+        ];
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.light,
+            home: Scaffold(
+              appBar: AppBar(
+                actions: [
+                  StudentNotificationBell(
+                    service: _FakeNotificationDataSource(notifs),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+        await tester.pumpAndSettle();
+        expect(find.text('2'), findsOneWidget);
+
+        await tester.tap(find.byType(StudentNotificationBell));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Notifications'), findsOneWidget);
+        expect(find.text('ITR Approved'), findsOneWidget);
+        expect(find.text('Internship Approved'), findsOneWidget);
+        expect(find.text('See all notifications'), findsOneWidget);
+
+        await tester.tap(find.text('See all notifications'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('All'), findsOneWidget);
+        expect(find.text('ITR Approved'), findsOneWidget);
+      },
+    );
   });
 }

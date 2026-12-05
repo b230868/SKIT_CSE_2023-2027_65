@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/auth/auth_service.dart';
+import '../../../../services/notification_service.dart';
 import '../../../internship/models/internship.dart';
 import '../models/student_monitoring_detail.dart';
 import '../models/student_monitoring_item.dart';
@@ -993,5 +994,33 @@ class SupabaseStudentMonitoringRepository
           'faculty_verified_at': DateTime.now().toIso8601String(),
         })
         .eq('id', documentId);
+
+    // Notify student about document verification outcome (non-blocking)
+    try {
+      final internshipId = existingDoc['internship_id']?.toString();
+      if (internshipId != null && internshipId.isNotEmpty) {
+        final internRow = await client
+            .from('internships')
+            .select('student_id, title')
+            .eq('id', internshipId)
+            .maybeSingle();
+        final studentId = internRow?['student_id']?.toString();
+        if (studentId != null && studentId.isNotEmpty) {
+          final docLabel = internRow?['title']?.toString() ?? 'your internship';
+          final isApproved = normalizedStatus == 'approved';
+          final reason = rejectionReason?.trim() ?? '';
+          await NotificationService.notifyStudent(
+            studentId: studentId,
+            title: isApproved ? 'Document Approved' : 'Document Rejected',
+            body: isApproved
+                ? 'Your internship document for $docLabel was approved by your Faculty Mentor.'
+                : 'Your internship document for $docLabel was rejected.${reason.isNotEmpty ? ' Reason: $reason' : ''}',
+            type: 'document',
+            internshipId: internshipId,
+            client: client,
+          );
+        }
+      }
+    } catch (_) {}
   }
 }

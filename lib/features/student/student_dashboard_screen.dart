@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme.dart';
@@ -49,11 +51,24 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   late Future<List<Internship>> _future;
   late Future<List<AppNotification>> _notifFuture;
   late Future<List<PlacementNotice>> _noticesFuture;
+  StreamSubscription<void>? _notifUpdateSub;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _notifUpdateSub = NotificationService.updates.listen((_) {
+      if (!mounted) return;
+      setState(() {
+        _notifFuture = _notifService.list();
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _notifUpdateSub?.cancel();
+    super.dispose();
   }
 
   void _load() {
@@ -195,7 +210,10 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                 .length;
             final approved = items.where((i) {
               final s = i.status.toLowerCase();
-              return s == 'approved' || s == 'active' || s == 'completed';
+              return s == 'approved' ||
+                  s == 'active' ||
+                  s == 'completed' ||
+                  s == 'verified';
             }).length;
             final avg = items.isEmpty
                 ? 0

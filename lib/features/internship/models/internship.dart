@@ -26,18 +26,47 @@ class Internship {
   });
 
   factory Internship.fromMap(Map<String, dynamic> m) {
+    final rawTitle = m['title'] ?? m['internship_title'] ?? 'Internship';
+    final rawCompany = m['company_name'] ?? m['company'] ?? 'Company';
+    final rawProgress = m['progress'];
+    final parsedProgress = rawProgress is num
+        ? rawProgress.toInt()
+        : int.tryParse(rawProgress?.toString() ?? '') ?? 0;
+
     return Internship(
-      id: m['id'] as String,
-      studentId: m['student_id'] as String,
-      companyName: m['company_name'] as String,
-      title: m['title'] as String,
-      description: m['description'] as String?,
-      mode: (m['mode'] ?? 'onsite') as String,
-      startDate: DateTime.parse(m['start_date'] as String),
-      endDate: DateTime.parse(m['end_date'] as String),
-      status: (m['status'] ?? 'pending') as String,
-      progress: (m['progress'] ?? 0) as int,
-      createdAt: DateTime.parse(m['created_at'] as String),
+      id: (m['id'] ?? '').toString(),
+      studentId: (m['student_id'] ?? '').toString(),
+      companyName: rawCompany.toString(),
+      title: rawTitle.toString(),
+      description: m['description']?.toString(),
+      mode: (m['mode'] ?? 'onsite').toString(),
+      startDate:
+          DateTime.tryParse(m['start_date']?.toString() ?? '') ?? DateTime.now(),
+      endDate:
+          DateTime.tryParse(m['end_date']?.toString() ?? '') ?? DateTime.now(),
+      status: (m['status'] ?? 'pending').toString(),
+      progress: parsedProgress,
+      createdAt:
+          DateTime.tryParse(m['created_at']?.toString() ?? '') ?? DateTime.now(),
+    );
+  }
+
+  Internship copyWith({
+    String? status,
+    int? progress,
+  }) {
+    return Internship(
+      id: id,
+      studentId: studentId,
+      companyName: companyName,
+      title: title,
+      description: description,
+      mode: mode,
+      startDate: startDate,
+      endDate: endDate,
+      status: status ?? this.status,
+      progress: progress ?? this.progress,
+      createdAt: createdAt,
     );
   }
 
