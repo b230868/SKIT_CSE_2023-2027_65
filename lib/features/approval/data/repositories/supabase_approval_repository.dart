@@ -195,8 +195,9 @@ class SupabaseApprovalRepository implements ApprovalRepository {
           studentId: studentId,
           title: notifTitle,
           body: notifBody,
-          type: 'document',
+          type: isApproved ? 'itr_approved' : 'itr_rejected',
           internshipId: internshipId,
+          client: client,
         );
       }
     } catch (_) {}

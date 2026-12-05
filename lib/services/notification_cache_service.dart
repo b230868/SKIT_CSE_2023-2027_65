@@ -195,15 +195,7 @@ class NotificationCacheService {
       }
 
       if (doFull) {
-        final data = await _client
-            .from('notifications')
-            .select()
-            .eq('user_id', uid)
-            .order('created_at', ascending: false)
-            .limit(limit);
-        incoming = (data as List)
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .toList();
+        incoming = await _fetchUserNotifications(uid, limit: limit);
       }
 
       final pendingReads =
@@ -266,6 +258,45 @@ class NotificationCacheService {
     }
   }
 
+  Future<List<Map<String, dynamic>>> _fetchUserNotifications(
+    String uid, {
+    int? limit,
+    bool unreadOnly = false,
+    bool idsOnly = false,
+  }) async {
+    final columns = idsOnly ? 'id' : '*';
+    Object? lastError;
+    try {
+      var q = _client
+          .from('notifications')
+          .select(columns)
+          .or('user_id.eq.$uid,recipient_id.eq.$uid');
+      if (unreadOnly) q = q.eq('is_read', false);
+      final ordered = q.order('created_at', ascending: false);
+      final data = limit != null ? await ordered.limit(limit) : await ordered;
+      return (data as List)
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+    } catch (e) {
+      lastError = e;
+    }
+    for (final col in const ['user_id', 'recipient_id']) {
+      try {
+        var q = _client.from('notifications').select(columns).eq(col, uid);
+        if (unreadOnly) q = q.eq('is_read', false);
+        final ordered = q.order('created_at', ascending: false);
+        final data =
+            limit != null ? await ordered.limit(limit) : await ordered;
+        return (data as List)
+            .map((e) => Map<String, dynamic>.from(e as Map))
+            .toList();
+      } catch (e) {
+        lastError = e;
+      }
+    }
+    throw lastError!;
+  }
+
   Future<void> _sendReads(List<String> ids) async {
     try {
       // One call for the whole queue (see the 20261109 migration).
@@ -292,15 +323,73 @@ class NotificationCacheService {
     if (uid == null) return 0;
 
     try {
-      final res = await _client
-          .from('notifications')
-          .select('id')
-          .eq('user_id', uid)
-          .eq('is_read', false);
-      return (res as List).length;
+      final res = await _fetchUserNotifications(
+        uid,
+        unreadOnly: true,
+        idsOnly: true,
+      );
+      return res.length;
     } catch (_) {
       return (await _readCache()).where((m) => m['is_read'] != true).length;
     }
+  }
+
+  Stream<List<Map<String, dynamic>>> _watchRawRows(String uid) {
+    final controller = StreamController<List<Map<String, dynamic>>>();
+    final rowsBySchema = <String, List<Map<String, dynamic>>>{};
+    final subs = <StreamSubscription<dynamic>>[];
+
+    void emitMerged() {
+      if (controller.isClosed) return;
+      final byId = <String, Map<String, dynamic>>{};
+      for (final list in rowsBySchema.values) {
+        for (final row in list) {
+          final id = row['id']?.toString() ?? '';
+          if (id.isNotEmpty) {
+            byId[id] = row;
+          }
+        }
+      }
+      final merged = byId.values.toList()
+        ..sort((a, b) {
+          final da = DateTime.tryParse(a['created_at']?.toString() ?? '') ??
+              DateTime.fromMillisecondsSinceEpoch(0);
+          final db = DateTime.tryParse(b['created_at']?.toString() ?? '') ??
+              DateTime.fromMillisecondsSinceEpoch(0);
+          return db.compareTo(da);
+        });
+      controller.add(merged);
+    }
+
+    for (final col in const ['user_id', 'recipient_id']) {
+      final sub = _client
+          .from('notifications')
+          .stream(primaryKey: ['id'])
+          .eq(col, uid)
+          .order('created_at', ascending: false)
+          .listen(
+            (rows) {
+              rowsBySchema[col] =
+                  rows.map((e) => Map<String, dynamic>.from(e)).toList();
+              emitMerged();
+            },
+            onError: (_) {
+              // Column may not exist in this deployment's schema.
+            },
+          );
+      subs.add(sub);
+    }
+
+    controller.onCancel = () async {
+      for (final sub in subs) {
+        await sub.cancel();
+      }
+      if (!controller.isClosed) {
+        await controller.close();
+      }
+    };
+
+    return controller.stream;
   }
 
   /// Live list: emits the cached list first, then every realtime change.
@@ -317,11 +406,7 @@ class NotificationCacheService {
     unawaited(sync()); // refresh in the background
 
     try {
-      await for (final rows in _client
-          .from('notifications')
-          .stream(primaryKey: ['id'])
-          .eq('user_id', uid)
-          .order('created_at', ascending: false)) {
+      await for (final rows in _watchRawRows(uid)) {
         final pendingReads =
             (await _readQueue(_readQueueKey)).map((p) => p.id).toSet();
         final pendingDeletes =
@@ -329,7 +414,7 @@ class NotificationCacheService {
 
         final merged = mergeNotificationRows(
           cached: const [],
-          incoming: rows.map((e) => Map<String, dynamic>.from(e)).toList(),
+          incoming: rows,
           pendingReadIds: pendingReads,
         ).where((r) => !pendingDeletes.contains(r['id'])).toList();
 
@@ -369,13 +454,18 @@ class NotificationCacheService {
     try {
       await _client.rpc('mark_all_notifications_read');
     } catch (_) {
-      try {
-        await _client
-            .from('notifications')
-            .update({'is_read': true})
-            .eq('user_id', uid)
-            .eq('is_read', false);
-      } catch (_) {
+      var updated = false;
+      for (final col in const ['user_id', 'recipient_id']) {
+        try {
+          await _client
+              .from('notifications')
+              .update({'is_read': true})
+              .eq(col, uid)
+              .eq('is_read', false);
+          updated = true;
+        } catch (_) {}
+      }
+      if (!updated) {
         await _queueAction(_readQueueKey, unreadIds);
       }
     }
