@@ -27,6 +27,8 @@ class NotificationService implements NotificationDataSource {
   static final StreamController<void> _updateController =
       StreamController<void>.broadcast();
 
+  static Stream<void> get updates => _updateController.stream;
+
   static void emitUpdate() {
     if (!_updateController.isClosed) {
       _updateController.add(null);
@@ -38,27 +40,51 @@ class NotificationService implements NotificationDataSource {
     final userId = _currentUserId;
     List<AppNotification> items = [];
     if (userId != null && userId.isNotEmpty) {
+      String? studentTableId;
+      try {
+        final sRow = await _db
+            .from('students')
+            .select('id')
+            .eq('user_id', userId)
+            .maybeSingle();
+        studentTableId = sRow?['id']?.toString();
+      } catch (_) {}
+
+      final ownerFilter = (studentTableId != null &&
+              studentTableId.isNotEmpty &&
+              studentTableId != userId)
+          ? 'user_id.eq.$userId,recipient_id.eq.$userId,user_id.eq.$studentTableId,recipient_id.eq.$studentTableId'
+          : 'user_id.eq.$userId,recipient_id.eq.$userId';
+
       try {
         List<dynamic> rows;
         try {
           rows = await _db
               .from('notifications')
               .select()
-              .or('user_id.eq.$userId,recipient_id.eq.$userId')
+              .or(ownerFilter)
               .order('created_at', ascending: false);
         } catch (_) {
           try {
             rows = await _db
                 .from('notifications')
                 .select()
-                .eq('user_id', userId)
+                .or('user_id.eq.$userId,recipient_id.eq.$userId')
                 .order('created_at', ascending: false);
           } catch (_) {
-            rows = await _db
-                .from('notifications')
-                .select()
-                .eq('recipient_id', userId)
-                .order('created_at', ascending: false);
+            try {
+              rows = await _db
+                  .from('notifications')
+                  .select()
+                  .eq('user_id', userId)
+                  .order('created_at', ascending: false);
+            } catch (_) {
+              rows = await _db
+                  .from('notifications')
+                  .select()
+                  .eq('recipient_id', userId)
+                  .order('created_at', ascending: false);
+            }
           }
         }
         items = rows

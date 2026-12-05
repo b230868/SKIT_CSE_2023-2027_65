@@ -32,6 +32,7 @@ $$;
 -- so all existing triggers and PostgREST RPC callers work seamlessly across
 -- both schemas.
 DROP FUNCTION IF EXISTS public.create_user_notification(uuid, text, text, text, text, uuid);
+DROP FUNCTION IF EXISTS public.create_user_notification(uuid, text, text, text, uuid, uuid, uuid, uuid);
 
 CREATE OR REPLACE FUNCTION public.create_user_notification(
   p_user_id uuid,
@@ -400,16 +401,21 @@ BEGIN
     END IF;
   END IF;
 
-  PERFORM public.create_user_notification(
-    NEW.student_id,
-    v_notif_title,
-    v_notif_body,
-    v_notif_type,
-    v_internship_id,
-    NULL,
-    NULL,
-    NULL
-  );
+  BEGIN
+    PERFORM public.create_user_notification(
+      NEW.student_id,
+      v_notif_title,
+      v_notif_body,
+      v_notif_type,
+      v_internship_id,
+      NULL,
+      NULL,
+      NULL
+    );
+  EXCEPTION
+    WHEN OTHERS THEN
+      RAISE WARNING 'notify_on_itr_status_changed failed: %', SQLERRM;
+  END;
 
   RETURN NEW;
 END;
@@ -522,3 +528,234 @@ BEGIN
   ) USING v_uid;
 END;
 $$;
+
+-- ---------------------------------------------------------------------------
+-- Restore normalized current_role_of_user() + fix internships/itrs/reviews/
+-- notifications RLS and internship status notification triggers.
+-- ---------------------------------------------------------------------------
+
+CREATE OR REPLACE FUNCTION public.current_role_of_user()
+RETURNS text
+LANGUAGE sql
+SECURITY DEFINER
+STABLE
+SET search_path = public
+AS $$
+  SELECT CASE
+    WHEN LOWER(TRIM(role::text)) IN ('faculty', 'faculty_mentor') THEN 'faculty'
+    WHEN LOWER(TRIM(role::text)) IN ('tnp', 'tp_officer') THEN 'tnp'
+    WHEN LOWER(TRIM(role::text)) IN ('industry', 'industry_supervisor') THEN 'industry'
+    WHEN LOWER(TRIM(role::text)) = 'admin' THEN 'admin'
+    ELSE 'student'
+  END
+  FROM public.profiles
+  WHERE id = auth.uid()
+  LIMIT 1;
+$$;
+
+DO $$
+BEGIN
+  IF to_regclass('public.internships') IS NOT NULL THEN
+    ALTER TABLE public.internships ENABLE ROW LEVEL SECURITY;
+
+    DROP POLICY IF EXISTS "internships read" ON public.internships;
+    DROP POLICY IF EXISTS "faculty_read_internships" ON public.internships;
+    CREATE POLICY "internships read" ON public.internships
+      FOR SELECT TO authenticated
+      USING (
+        student_id = auth.uid()
+        OR EXISTS (
+          SELECT 1 FROM public.students s
+          WHERE s.id = internships.student_id AND s.user_id = auth.uid()
+        )
+        OR public.current_role_of_user() IN ('faculty', 'tnp', 'industry', 'admin')
+      );
+
+    DROP POLICY IF EXISTS "internships staff update" ON public.internships;
+    CREATE POLICY "internships staff update" ON public.internships
+      FOR UPDATE TO authenticated
+      USING (
+        public.current_role_of_user() IN ('faculty', 'tnp', 'industry', 'admin')
+      )
+      WITH CHECK (
+        public.current_role_of_user() IN ('faculty', 'tnp', 'industry', 'admin')
+      );
+  END IF;
+
+  IF to_regclass('public.approval_reviews') IS NOT NULL THEN
+    DROP POLICY IF EXISTS "Students read own internship reviews" ON public.approval_reviews;
+    CREATE POLICY "Students read own internship reviews" ON public.approval_reviews
+      FOR SELECT TO authenticated
+      USING (
+        EXISTS (
+          SELECT 1 FROM public.internships i
+          WHERE i.id = approval_reviews.internship_id
+            AND (
+              i.student_id = auth.uid()
+              OR EXISTS (
+                SELECT 1 FROM public.students s
+                WHERE s.id = i.student_id AND s.user_id = auth.uid()
+              )
+            )
+        )
+      );
+  END IF;
+
+  IF to_regclass('public.itrs') IS NOT NULL THEN
+    ALTER TABLE public.itrs ENABLE ROW LEVEL SECURITY;
+
+    DROP POLICY IF EXISTS "itrs read own or staff" ON public.itrs;
+    CREATE POLICY "itrs read own or staff" ON public.itrs
+      FOR SELECT TO authenticated
+      USING (
+        student_id = auth.uid()
+        OR EXISTS (
+          SELECT 1 FROM public.students s
+          WHERE s.id = itrs.student_id AND s.user_id = auth.uid()
+        )
+        OR public.current_role_of_user() IN ('faculty', 'tnp', 'industry', 'admin')
+      );
+
+    DROP POLICY IF EXISTS "itrs staff update" ON public.itrs;
+    CREATE POLICY "itrs staff update" ON public.itrs
+      FOR UPDATE TO authenticated
+      USING (
+        public.current_role_of_user() IN ('faculty', 'tnp', 'industry', 'admin')
+      )
+      WITH CHECK (
+        public.current_role_of_user() IN ('faculty', 'tnp', 'industry', 'admin')
+      );
+  END IF;
+END;
+$$;
+
+DO $$
+DECLARE
+  v_has_user_id boolean;
+  v_has_recipient_id boolean;
+  v_owner_expr text;
+BEGIN
+  IF to_regclass('public.notifications') IS NULL THEN
+    RETURN;
+  END IF;
+
+  SELECT
+    EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'notifications' AND column_name = 'user_id'
+    ),
+    EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'notifications' AND column_name = 'recipient_id'
+    )
+  INTO v_has_user_id, v_has_recipient_id;
+
+  IF v_has_user_id AND v_has_recipient_id THEN
+    v_owner_expr := '(auth.uid() = user_id OR auth.uid() = recipient_id)';
+  ELSIF v_has_recipient_id THEN
+    v_owner_expr := 'auth.uid() = recipient_id';
+  ELSIF v_has_user_id THEN
+    v_owner_expr := 'auth.uid() = user_id';
+  ELSE
+    RETURN;
+  END IF;
+
+  DROP POLICY IF EXISTS notifications_insert_own_or_staff ON public.notifications;
+  DROP POLICY IF EXISTS "Users insert own notifications" ON public.notifications;
+  EXECUTE format(
+    'CREATE POLICY notifications_insert_own_or_staff ON public.notifications FOR INSERT TO authenticated WITH CHECK (%s OR public.current_role_of_user() IN (''faculty'', ''tnp'', ''industry'', ''admin''))',
+    v_owner_expr
+  );
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION public.notify_on_internship_status_changed()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_row jsonb;
+  v_status text;
+  v_title text;
+  v_notif_title text;
+  v_notif_body text;
+BEGIN
+  IF NEW.status IS NOT DISTINCT FROM OLD.status THEN
+    RETURN NEW;
+  END IF;
+
+  v_row := to_jsonb(NEW);
+  v_status := lower(COALESCE(v_row->>'status', ''));
+
+  IF v_status NOT IN ('approved', 'rejected', 'completed', 'active') THEN
+    RETURN NEW;
+  END IF;
+
+  v_title := COALESCE(
+    NULLIF(trim(v_row->>'title'), ''),
+    NULLIF(trim(v_row->>'internship_title'), ''),
+    NULLIF(trim(v_row->>'company_name'), ''),
+    'your internship'
+  );
+
+  IF v_status IN ('approved', 'active') THEN
+    v_notif_title := 'Internship Approved';
+    v_notif_body := format('Your internship application for %s has been approved.', v_title);
+  ELSIF v_status = 'rejected' THEN
+    v_notif_title := 'Internship Rejected';
+    v_notif_body := format('Your internship application for %s was rejected.', v_title);
+  ELSE
+    v_notif_title := 'Internship Completed';
+    v_notif_body := format('Your internship for %s has been marked as completed.', v_title);
+  END IF;
+
+  BEGIN
+    PERFORM public.create_user_notification(
+      NEW.student_id,
+      v_notif_title,
+      v_notif_body,
+      'application',
+      NEW.id,
+      NULL,
+      NULL,
+      NULL
+    );
+  EXCEPTION
+    WHEN OTHERS THEN
+      RAISE WARNING 'notify_on_internship_status_changed failed: %', SQLERRM;
+  END;
+
+  RETURN NEW;
+END;
+$$;
+
+DO $$
+BEGIN
+  IF to_regclass('public.internships') IS NOT NULL THEN
+    DROP TRIGGER IF EXISTS on_application_status_change ON public.internships;
+    DROP TRIGGER IF EXISTS on_internship_status_changed ON public.internships;
+    CREATE TRIGGER on_internship_status_changed
+      AFTER UPDATE OF status ON public.internships
+      FOR EACH ROW
+      WHEN (OLD.status IS DISTINCT FROM NEW.status)
+      EXECUTE FUNCTION public.notify_on_internship_status_changed();
+  END IF;
+END;
+$$;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_publication_tables
+    WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'notifications'
+  ) THEN
+    ALTER PUBLICATION supabase_realtime ADD TABLE public.notifications;
+  END IF;
+EXCEPTION WHEN OTHERS THEN
+  NULL;
+END;
+$$;
+
+NOTIFY pgrst, 'reload schema';
