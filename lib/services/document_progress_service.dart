@@ -317,25 +317,61 @@ class DocumentProgressService implements DocumentProgressDataSource {
     int progress,
     String summary,
   ) async {
-    var savedCanonical = false;
+    var saved = false;
+    Object? primaryError;
+
     try {
       await GeoProgressService().submitProgress(
         internshipId: internshipId,
         progressPercent: progress,
         taskSummary: summary,
       );
-      savedCanonical = true;
-    } catch (_) {}
-
-    if (!savedCanonical) {
-      await _db.from('progress_logs').insert({
-        'internship_id': internshipId,
-        'student_id': _uid,
-        'week_no': week,
-        'progress': progress,
-        'summary': summary,
-      });
+      saved = true;
+    } catch (e) {
+      primaryError = e;
     }
+
+    if (!saved) {
+      try {
+        await _db.from('progress_updates').insert({
+          'internship_id': internshipId,
+          'student_id': _uid,
+          'percent': progress,
+          'note': summary,
+        });
+        saved = true;
+      } catch (e) {
+        primaryError ??= e;
+      }
+    }
+
+    if (!saved) {
+      try {
+        await _db.from('progress_logs').insert({
+          'internship_id': internshipId,
+          'student_id': _uid,
+          'week_no': week,
+          'progress': progress,
+          'summary': summary,
+        });
+        saved = true;
+      } catch (e) {
+        final msg = e.toString();
+        final isMissingLegacyTable =
+            msg.contains('PGRST205') || msg.contains('progress_logs');
+        if (!isMissingLegacyTable || primaryError == null) {
+          rethrow;
+        }
+        throw primaryError;
+      }
+    }
+
+    try {
+      await _db
+          .from('internships')
+          .update({'progress': progress})
+          .eq('id', internshipId);
+    } catch (_) {}
 
     await CacheService.removeCachedData(
       ownerId: _uid,
