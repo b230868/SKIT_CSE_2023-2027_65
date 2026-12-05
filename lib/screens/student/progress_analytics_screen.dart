@@ -1,21 +1,29 @@
 import 'package:flutter/material.dart';
 
+import '../../core/widgets/sync_status_banner.dart';
+import '../../features/internship/data/internship_service.dart';
+import '../../features/internship/models/internship.dart';
 import '../../models/notification_models.dart';
 import '../../models/report_insights.dart';
 import '../../services/analytics_service.dart';
 import '../../services/sync_coordinator.dart';
-import '../../core/widgets/sync_status_banner.dart';
 
 class ProgressAnalyticsScreen extends StatefulWidget {
-  const ProgressAnalyticsScreen({super.key});
+  final String? initialInternshipId;
+
+  const ProgressAnalyticsScreen({super.key, this.initialInternshipId});
 
   @override
-  State<ProgressAnalyticsScreen> createState() => _ProgressAnalyticsScreenState();
+  State<ProgressAnalyticsScreen> createState() =>
+      _ProgressAnalyticsScreenState();
 }
 
 class _ProgressAnalyticsScreenState extends State<ProgressAnalyticsScreen> {
   final _service = AnalyticsService();
+  final _internshipService = InternshipService();
 
+  List<Internship> _internships = const [];
+  String? _selectedInternshipId;
   ReportSummary? _full;
   bool _loading = true;
   bool _offline = false;
@@ -25,6 +33,7 @@ class _ProgressAnalyticsScreenState extends State<ProgressAnalyticsScreen> {
   @override
   void initState() {
     super.initState();
+    _selectedInternshipId = widget.initialInternshipId;
     SyncCoordinator.instance.start();
     _load();
   }
@@ -37,7 +46,33 @@ class _ProgressAnalyticsScreenState extends State<ProgressAnalyticsScreen> {
       _error = null;
     });
 
-    final result = await _service.loadReport();
+    try {
+      final fetched = await _internshipService.fetchMine();
+      if (!mounted) return;
+      _internships = fetched;
+
+      final validSelected =
+          _selectedInternshipId != null &&
+          _internships.any((i) => i.id == _selectedInternshipId);
+      if (!validSelected) {
+        if (widget.initialInternshipId != null &&
+            _internships.any((i) => i.id == widget.initialInternshipId)) {
+          _selectedInternshipId = widget.initialInternshipId;
+        } else {
+          final preferred = _internships.where((i) {
+            final s = i.status.toLowerCase();
+            return s == 'approved' || s == 'active' || s == 'completed';
+          }).firstOrNull;
+          _selectedInternshipId =
+              preferred?.id ??
+              (_internships.isNotEmpty ? _internships.first.id : null);
+        }
+      }
+    } catch (_) {}
+
+    final result = await _service.loadReport(
+      internshipId: _selectedInternshipId,
+    );
     if (!mounted) return;
 
     setState(() {
@@ -45,10 +80,21 @@ class _ProgressAnalyticsScreenState extends State<ProgressAnalyticsScreen> {
         _full = result.summary;
         _offline = result.fromCache;
       } else {
-        _error = 'Could not load your report. Pull down to retry.';
+        _full = null;
+        _offline = false;
+        _error = 'No saved progress data for this internship yet.';
       }
       _loading = false;
     });
+  }
+
+  Future<void> _clearSavedCache() async {
+    await _service.clearCache();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Cleared offline analytics cache.')),
+    );
+    await _load();
   }
 
   // ---- UI ----
@@ -56,7 +102,21 @@ class _ProgressAnalyticsScreenState extends State<ProgressAnalyticsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Progress Analytics')),
+      appBar: AppBar(
+        title: const Text('Progress Analytics'),
+        actions: [
+          IconButton(
+            tooltip: 'Clear offline saved data',
+            icon: const Icon(Icons.delete_sweep_outlined),
+            onPressed: _clearSavedCache,
+          ),
+          IconButton(
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh),
+            onPressed: _load,
+          ),
+        ],
+      ),
       body: Column(
         children: [
           const SyncStatusBanner(),
@@ -66,18 +126,65 @@ class _ProgressAnalyticsScreenState extends State<ProgressAnalyticsScreen> {
     );
   }
 
+  Widget _internshipSelector() {
+    if (_internships.isEmpty) return const SizedBox.shrink();
+    final currentValue =
+        _internships.any((i) => i.id == _selectedInternshipId)
+            ? _selectedInternshipId
+            : _internships.first.id;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: DropdownButtonFormField<String>(
+        initialValue: currentValue,
+        isExpanded: true,
+        decoration: const InputDecoration(
+          labelText: 'Selected Internship',
+          border: OutlineInputBorder(),
+          isDense: true,
+        ),
+        items: _internships
+            .map(
+              (item) => DropdownMenuItem<String>(
+                value: item.id,
+                child: Text(
+                  '${item.companyName} - ${item.title} (${item.status})',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            )
+            .toList(),
+        onChanged: (value) {
+          if (value == null || value == _selectedInternshipId) return;
+          setState(() => _selectedInternshipId = value);
+          _load();
+        },
+      ),
+    );
+  }
+
   Widget _body(BuildContext context) {
     if (_loading && _full == null) {
       return const Center(child: CircularProgressIndicator());
     }
     final full = _full;
-    if (full == null) {
+    if (full == null ||
+        (_internships.isEmpty &&
+            full.totalApplications == 0 &&
+            full.progressHistory.isEmpty &&
+            full.documentsUploaded == 0)) {
       return RefreshIndicator(
         onRefresh: _load,
         child: ListView(
+          padding: const EdgeInsets.all(16),
           children: [
-            const SizedBox(height: 120),
-            Center(child: Text(_error ?? 'No report data yet')),
+            _internshipSelector(),
+            const SizedBox(height: 100),
+            Center(
+              child: Text(
+                _error ?? 'No progress analytics data yet.',
+                textAlign: TextAlign.center,
+              ),
+            ),
           ],
         ),
       );
@@ -91,6 +198,7 @@ class _ProgressAnalyticsScreenState extends State<ProgressAnalyticsScreen> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          _internshipSelector(),
           Text(
             s.studentName == null ? 'Your report' : 'Hi, ${s.studentName}',
             style: theme.textTheme.headlineSmall,
@@ -102,7 +210,7 @@ class _ProgressAnalyticsScreenState extends State<ProgressAnalyticsScreen> {
                 children: [
                   const Icon(Icons.cloud_off, size: 16),
                   const SizedBox(width: 6),
-                  Text('Offline: showing saved data',
+                  Text('Offline: showing saved data for selected internship',
                       style: theme.textTheme.bodySmall),
                 ],
               ),

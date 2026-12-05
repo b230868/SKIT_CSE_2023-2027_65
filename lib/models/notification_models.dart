@@ -261,6 +261,30 @@ class ReportSummary {
     );
   }
 
+  Map<String, dynamic> toMap() => {
+        'total_applications': totalApplications,
+        'approved': approved,
+        'pending': pending,
+        'rejected': rejected,
+        'completed': completed,
+        'documents_uploaded': documentsUploaded,
+        'latest_progress': latestProgress,
+        'documents_by_type': documentsByType,
+        'progress': [
+          for (final p in progressHistory)
+            {
+              'week_no': p.weekNo,
+              'progress': p.progress,
+              if (p.recordedAt != null)
+                'recorded_at': p.recordedAt!.toUtc().toIso8601String(),
+            },
+        ],
+        if (studentName != null) 'student_name': studentName,
+        'unread_notifications': unreadNotifications,
+        'notifications_by_type': notificationsByType,
+        'baseline_progress': baselineProgress,
+      };
+
   // ---- time window ----
 
   /// A copy limited to the last [n] logged weeks. Gains inside the window

@@ -6,6 +6,7 @@ import '../../../core/theme.dart';
 import '../../../core/utils.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../../models/student_models.dart';
+import '../../../screens/student/progress_analytics_screen.dart';
 import '../../../services/document_progress_service.dart';
 import '../../../shared/widgets/empty_state_view.dart';
 import '../../../shared/widgets/stepper_timeline.dart';
@@ -65,6 +66,17 @@ class _StudentApplicationDetailScreenState extends State<StudentApplicationDetai
       appBar: AppBar(
         title: Text(job.title),
         actions: [
+          IconButton(
+            tooltip: 'Progress Analytics',
+            icon: const Icon(Icons.analytics_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => ProgressAnalyticsScreen(
+                  initialInternshipId: widget.application.id,
+                ),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh),
