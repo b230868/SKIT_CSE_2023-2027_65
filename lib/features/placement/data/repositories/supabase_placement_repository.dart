@@ -33,22 +33,11 @@ class SupabasePlacementRepository implements PlacementRepository {
   Never _rethrowFriendlySchemaError(Object error, String tableName) {
     if (_isMissingSchemaTableError(error)) {
       throw StateError(
-        'Table "public.$tableName" is not initialized in Supabase yet. '
+        'Table "public.$tableName" was not found in Supabase schema cache ($error). '
         'Run supabase/migrations/20270222_tp_placement_communication.sql in Supabase SQL Editor and reload the schema cache.',
       );
     }
     throw error;
-  }
-
-  Future<List<T>> _orEmptyOnMissingTable<T>(
-    Future<List<T>> Function() loader,
-  ) async {
-    try {
-      return await loader();
-    } catch (e) {
-      if (_isMissingSchemaTableError(e)) return <T>[];
-      rethrow;
-    }
   }
 
   String _contentTypeFor(String? ext) {
@@ -216,16 +205,10 @@ class SupabasePlacementRepository implements PlacementRepository {
     } catch (_) {}
 
     // Fallback aggregation if RPC is unavailable
-    final results = await Future.wait<List<dynamic>>([
-      _orEmptyOnMissingTable(() => getNotices(studentView: false)),
-      _orEmptyOnMissingTable(() => getQueries(tpView: true)),
-      _orEmptyOnMissingTable(() => getNocRequests(tpView: true)),
-      _orEmptyOnMissingTable(() => getFaqs(includeInactive: false)),
-    ]);
-    final notices = results[0] as List<PlacementNotice>;
-    final queries = results[1] as List<StudentQuery>;
-    final nocs = results[2] as List<NocRequest>;
-    final faqs = results[3] as List<TpFaq>;
+    final notices = await getNotices(studentView: false);
+    final queries = await getQueries(tpView: true);
+    final nocs = await getNocRequests(tpView: true);
+    final faqs = await getFaqs(includeInactive: false);
 
     return TpPlacementSummary(
       activeOpportunities: notices.where((n) => !n.isClosed).length,
@@ -846,7 +829,7 @@ class SupabasePlacementRepository implements PlacementRepository {
     final client = await _authedClient();
     final uid = client.auth.currentUser?.id;
 
-    List<dynamic> formalRows = const [];
+    final List<dynamic> formalRows;
     try {
       var formalQuery = client
           .from('noc_requests')
@@ -856,9 +839,7 @@ class SupabasePlacementRepository implements PlacementRepository {
       }
       formalRows = await formalQuery.order('created_at', ascending: false);
     } catch (e) {
-      if (!_isMissingSchemaTableError(e)) {
-        rethrow;
-      }
+      _rethrowFriendlySchemaError(e, 'noc_requests');
     }
 
     // Also include existing NOC documents from internship_documents so existing workflow is preserved
