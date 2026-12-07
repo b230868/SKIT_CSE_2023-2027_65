@@ -43,21 +43,52 @@ class SupabaseFacultyDashboardRepository implements FacultyDashboardRepository {
         effectiveStage = ApprovalReviewStage.faculty;
       }
 
-      final response = await client.from('internships').select('''
-        id,
-        status,
-        student_id,
-        approval_reviews (
+      List<Map<String, dynamic>> internships;
+      final Map<String, List<Map<String, dynamic>>> reviewsByInternshipId = {};
+      try {
+        final response = await client.from('internships').select('''
           id,
           status,
-          review_stage,
-          created_at
-        )
-      ''');
-
-      final internships = (response as List)
-          .map((item) => Map<String, dynamic>.from(item as Map))
-          .toList();
+          student_id,
+          approval_reviews (
+            id,
+            status,
+            review_stage,
+            created_at
+          )
+        ''');
+        internships = (response as List)
+            .map((item) => Map<String, dynamic>.from(item as Map))
+            .toList();
+      } on PostgrestException {
+        final plainRows = await client
+            .from('internships')
+            .select('id, status, student_id');
+        internships = (plainRows as List)
+            .map((item) => Map<String, dynamic>.from(item as Map))
+            .toList();
+        if (internships.isNotEmpty) {
+          try {
+            final ids = internships
+                .map((e) => e['id']?.toString())
+                .whereType<String>()
+                .toList();
+            if (ids.isNotEmpty) {
+              final revRows = await client
+                  .from('approval_reviews')
+                  .select('id, internship_id, status, review_stage, created_at')
+                  .inFilter('internship_id', ids);
+              for (final raw in revRows as List) {
+                final r = Map<String, dynamic>.from(raw as Map);
+                final iid = r['internship_id']?.toString();
+                if (iid != null && iid.isNotEmpty) {
+                  reviewsByInternshipId.putIfAbsent(iid, () => []).add(r);
+                }
+              }
+            }
+          } catch (_) {}
+        }
+      }
 
       if (internships.isEmpty) {
         return const DashboardStatistics(
@@ -72,6 +103,7 @@ class SupabaseFacultyDashboardRepository implements FacultyDashboardRepository {
       }
 
       // Resolve student department/ids to enforce faculty mentor authorization scope
+      // and deduplicate canonical student keys (students.id <-> user_id).
       final studentIds = internships
           .map((e) => e['student_id']?.toString())
           .whereType<String>()
@@ -81,7 +113,7 @@ class SupabaseFacultyDashboardRepository implements FacultyDashboardRepository {
       final Map<String, Map<String, dynamic>> studentsByKey = {};
       final Map<String, Map<String, dynamic>> profilesMap = {};
 
-      if (scope.restricted && studentIds.isNotEmpty) {
+      if (studentIds.isNotEmpty) {
         try {
           final studs = await client
               .from('students')
@@ -100,29 +132,31 @@ class SupabaseFacultyDashboardRepository implements FacultyDashboardRepository {
           }
         } catch (_) {}
 
-        final profileIds = <String>{
-          ...studentIds,
-          ...studentsByKey.values
-              .map((s) => s['user_id']?.toString())
-              .whereType<String>(),
-        }.toList();
+        if (scope.restricted) {
+          final profileIds = <String>{
+            ...studentIds,
+            ...studentsByKey.values
+                .map((s) => s['user_id']?.toString())
+                .whereType<String>(),
+          }.toList();
 
-        if (profileIds.isNotEmpty) {
-          try {
-            final profs = await client
-                .from('profiles')
-                .select('id, department, branch')
-                .inFilter('id', profileIds);
-            for (final p in (profs as List)) {
-              final row = Map<String, dynamic>.from(p as Map);
-              final id = row['id']?.toString();
-              if (id != null) profilesMap[id] = row;
-            }
-          } catch (_) {}
+          if (profileIds.isNotEmpty) {
+            try {
+              final profs = await client
+                  .from('profiles')
+                  .select('id, department, branch')
+                  .inFilter('id', profileIds);
+              for (final p in (profs as List)) {
+                final row = Map<String, dynamic>.from(p as Map);
+                final id = row['id']?.toString();
+                if (id != null) profilesMap[id] = row;
+              }
+            } catch (_) {}
+          }
         }
       }
 
-      final scopedInternships = internships.where((map) {
+      var scopedInternships = internships.where((map) {
         if (!scope.restricted) return true;
         final studentId = map['student_id']?.toString();
         final studentRow = studentId != null ? studentsByKey[studentId] : null;
@@ -146,8 +180,18 @@ class SupabaseFacultyDashboardRepository implements FacultyDashboardRepository {
         );
       }).toList();
 
-      // Check pending faculty documents across scoped internships
+      // If department metadata on profiles/students didn't match anything and
+      // the faculty mentor has no explicit mentor assignments yet, avoid hiding
+      // all records with a blank 0/0/0 dashboard.
+      if (scopedInternships.isEmpty &&
+          scope.restricted &&
+          scope.assignedStudentIds.isEmpty) {
+        scopedInternships = internships;
+      }
+
+      // Check pending faculty documents & unreviewed ITRs across scoped internships
       final Set<String> internshipsWithPendingDocs = {};
+      final Set<String> internshipsWithPendingItrs = {};
       final scopedIds = scopedInternships
           .map((e) => e['id']?.toString())
           .whereType<String>()
@@ -168,6 +212,25 @@ class SupabaseFacultyDashboardRepository implements FacultyDashboardRepository {
             }
           }
         } catch (_) {}
+
+        try {
+          final itrRows = await client
+              .from('itrs')
+              .select('internship_id, status')
+              .inFilter('internship_id', scopedIds);
+          for (final raw in (itrRows as List)) {
+            final row = Map<String, dynamic>.from(raw as Map);
+            final iid = row['internship_id']?.toString();
+            final itrStatus =
+                row['status']?.toString().toLowerCase().trim() ?? '';
+            if (iid != null &&
+                (itrStatus == 'submitted' ||
+                    itrStatus == 'under_review' ||
+                    itrStatus == 'pending')) {
+              internshipsWithPendingItrs.add(iid);
+            }
+          }
+        } catch (_) {}
       }
 
       int pendingApprovals = 0;
@@ -180,17 +243,17 @@ class SupabaseFacultyDashboardRepository implements FacultyDashboardRepository {
       for (final map in scopedInternships) {
         final internshipId = map['id']?.toString() ?? '';
         final studentId = map['student_id']?.toString();
-        final rawStatus = (map['status']?.toString() ?? 'pending').toLowerCase();
+        final canonicalStudentKey = studentId == null
+            ? null
+            : (studentsByKey[studentId]?['user_id']?.toString() ?? studentId);
+        final rawStatus =
+            (map['status']?.toString() ?? 'pending').toLowerCase().trim();
 
-        if (rawStatus == 'active' || rawStatus == 'approved') {
-          ongoingInternships++;
-        } else if (rawStatus == 'completed') {
-          completedInternships++;
-        }
-
-        final reviews = (map['approval_reviews'] as List? ?? [])
-            .map((r) => Map<String, dynamic>.from(r as Map))
-            .toList();
+        final embeddedReviews = map['approval_reviews'] as List?;
+        final reviews =
+            (embeddedReviews ?? reviewsByInternshipId[internshipId] ?? const [])
+                .map((r) => Map<String, dynamic>.from(r as Map))
+                .toList();
 
         reviews.sort((a, b) {
           final bDate =
@@ -202,55 +265,64 @@ class SupabaseFacultyDashboardRepository implements FacultyDashboardRepository {
           return bDate.compareTo(aDate);
         });
 
-        final facultyReviews = reviews
-            .where((r) => r['review_stage'] == 'faculty')
-            .toList();
-        final tpReviews = reviews
-            .where((r) => r['review_stage'] == 'tp_admin')
-            .toList();
+        final facultyReviews = reviews.where((r) {
+          final st = (r['review_stage']?.toString() ?? 'faculty')
+              .toLowerCase()
+              .trim();
+          return st == 'faculty' || st == 'faculty_mentor';
+        }).toList();
+        final tpReviews = reviews.where((r) {
+          final st = (r['review_stage']?.toString() ?? '').toLowerCase().trim();
+          return st == 'tp_admin' || st == 'tp_officer' || st == 'tnp';
+        }).toList();
+
+        String resolvedFacultyStatus;
+        if (facultyReviews.isNotEmpty) {
+          resolvedFacultyStatus =
+              (facultyReviews.first['status'] as String? ?? 'pending')
+                  .toLowerCase()
+                  .trim();
+        } else if (rawStatus == 'approved' ||
+            rawStatus == 'active' ||
+            rawStatus == 'ongoing' ||
+            rawStatus == 'in_progress' ||
+            rawStatus == 'completed') {
+          resolvedFacultyStatus = 'approved';
+        } else if (rawStatus == 'rejected') {
+          resolvedFacultyStatus = 'rejected';
+        } else {
+          resolvedFacultyStatus = 'pending';
+        }
+
+        if (rawStatus == 'completed') {
+          completedInternships++;
+        } else if (rawStatus == 'active' ||
+            rawStatus == 'approved' ||
+            rawStatus == 'ongoing' ||
+            rawStatus == 'in_progress' ||
+            (resolvedFacultyStatus == 'approved' && rawStatus != 'rejected')) {
+          ongoingInternships++;
+        }
 
         if (effectiveStage == ApprovalReviewStage.faculty) {
-          if (facultyReviews.isEmpty) {
-            if (rawStatus == 'approved' ||
-                rawStatus == 'active' ||
-                rawStatus == 'completed') {
-              approvedInternships++;
-            } else if (rawStatus == 'rejected') {
-              rejectedApplications++;
-            } else {
-              pendingApprovals++;
-              if (studentId != null) {
-                studentsNeedingReview.add(studentId);
-              }
-            }
+          if (resolvedFacultyStatus == 'approved') {
+            approvedInternships++;
+          } else if (resolvedFacultyStatus == 'rejected') {
+            rejectedApplications++;
           } else {
-            final latestStatus =
-                (facultyReviews.first['status'] as String? ?? 'pending')
-                    .toLowerCase();
-            if (latestStatus == 'approved') {
-              approvedInternships++;
-            } else if (latestStatus == 'rejected') {
-              rejectedApplications++;
-            } else {
-              pendingApprovals++;
-              if (studentId != null) {
-                studentsNeedingReview.add(studentId);
-              }
+            pendingApprovals++;
+            if (canonicalStudentKey != null) {
+              studentsNeedingReview.add(canonicalStudentKey);
             }
           }
 
-          if (studentId != null &&
-              internshipsWithPendingDocs.contains(internshipId)) {
-            studentsNeedingReview.add(studentId);
+          if (canonicalStudentKey != null &&
+              (internshipsWithPendingDocs.contains(internshipId) ||
+                  internshipsWithPendingItrs.contains(internshipId))) {
+            studentsNeedingReview.add(canonicalStudentKey);
           }
         } else {
-          final facultyApproved =
-              facultyReviews.any(
-                (r) => (r['status']?.toString().toLowerCase() ?? '') == 'approved',
-              ) ||
-              rawStatus == 'approved' ||
-              rawStatus == 'active' ||
-              rawStatus == 'completed';
+          final facultyApproved = resolvedFacultyStatus == 'approved';
 
           if (!facultyApproved) {
             continue;
@@ -258,21 +330,22 @@ class SupabaseFacultyDashboardRepository implements FacultyDashboardRepository {
 
           if (tpReviews.isEmpty) {
             pendingApprovals++;
-            if (studentId != null) {
-              studentsNeedingReview.add(studentId);
+            if (canonicalStudentKey != null) {
+              studentsNeedingReview.add(canonicalStudentKey);
             }
           } else {
             final latestStatus =
                 (tpReviews.first['status'] as String? ?? 'pending')
-                    .toLowerCase();
+                    .toLowerCase()
+                    .trim();
             if (latestStatus == 'approved') {
               approvedInternships++;
             } else if (latestStatus == 'rejected') {
               rejectedApplications++;
             } else {
               pendingApprovals++;
-              if (studentId != null) {
-                studentsNeedingReview.add(studentId);
+              if (canonicalStudentKey != null) {
+                studentsNeedingReview.add(canonicalStudentKey);
               }
             }
           }
