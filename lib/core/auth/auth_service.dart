@@ -64,12 +64,17 @@ class UserProfile {
   });
 
   factory UserProfile.fromMap(Map<String, dynamic> map) {
+    final dept = map['department']?.toString().trim();
+    final branch = map['branch']?.toString().trim();
+    final resolvedDept =
+        (dept != null && dept.isNotEmpty) ? dept : (branch != null && branch.isNotEmpty ? branch : null);
+
     return UserProfile(
       id: map['id'] as String,
       fullName: map['full_name'] as String?,
       email: map['email'] as String?,
       role: AppRoleExtension.fromString(map['role'] as String?),
-      department: map['department'] as String?,
+      department: resolvedDept,
       isActive: map['is_active'] as bool? ?? true,
     );
   }
@@ -115,11 +120,14 @@ class AuthService {
       if (response == null) {
         final meta = user.userMetadata ?? {};
         final roleStr = meta['role'] as String?;
+        final deptStr =
+            (meta['department'] ?? meta['branch'])?.toString().trim();
         return UserProfile(
           id: user.id,
           fullName: meta['full_name'] as String?,
           email: user.email,
           role: AppRoleExtension.fromString(roleStr),
+          department: (deptStr != null && deptStr.isNotEmpty) ? deptStr : null,
         );
       }
 

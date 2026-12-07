@@ -263,7 +263,7 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
         : (_currentProfile?.department != null &&
                   _currentProfile!.department!.trim().isNotEmpty
               ? 'Department: ${_currentProfile!.department} & Assigned Mentees'
-              : 'Assigned Mentorship Scope');
+              : 'All Students • Mentorship Overview');
 
     return LayoutBuilder(
       builder: (context, constraints) {

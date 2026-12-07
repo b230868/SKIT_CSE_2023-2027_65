@@ -25,10 +25,13 @@ class FacultyScope {
 /// Shared helper to resolve faculty mentor scoping and branch normalization across repositories.
 class FacultyScopeResolver {
   static String normalizeBranch(String? raw) {
-    final clean = (raw ?? '')
+    var clean = (raw ?? '')
         .toLowerCase()
         .trim()
         .replaceAll(RegExp(r'\s+'), ' ');
+    clean = clean
+        .replaceFirst(RegExp(r'^(b\.?\s*tech|b\.?\s*e\.?|m\.?\s*tech)\s+'), '')
+        .trim();
     const aliases = <String, String>{
       'cse': 'cse',
       'cs': 'cse',
@@ -54,6 +57,12 @@ class FacultyScopeResolver {
       'electronics': 'ece',
       'electronics & communication': 'ece',
       'electronics and communication engineering': 'ece',
+      'ai': 'ai',
+      'ai & ds': 'aids',
+      'aids': 'aids',
+      'artificial intelligence': 'ai',
+      'ds': 'ds',
+      'data science': 'ds',
     };
     return aliases[clean] ?? clean;
   }
@@ -149,8 +158,21 @@ class FacultyScopeResolver {
       }
     }
 
+    if (department == null || department.isEmpty) {
+      final meta = client.auth.currentUser?.userMetadata;
+      final metaDept = (meta?['department'] ?? meta?['branch'])
+          ?.toString()
+          .trim();
+      if (metaDept != null && metaDept.isNotEmpty) {
+        department = metaDept;
+      }
+    }
+
+    final hasExplicitScope =
+        assignedIds.isNotEmpty || (department != null && department.isNotEmpty);
+
     return FacultyScope(
-      restricted: true,
+      restricted: hasExplicitScope,
       assignedStudentIds: assignedIds,
       department: department,
       role: role,
@@ -162,7 +184,7 @@ class FacultyScopeResolver {
     required List<String?> studentIdentifiers,
     required String? studentDepartment,
   }) {
-    if (!scope.restricted) return true;
+    if (!scope.restricted || !scope.hasAnyScopeCriteria) return true;
 
     for (final id in studentIdentifiers) {
       if (id != null &&
@@ -173,10 +195,10 @@ class FacultyScopeResolver {
     }
 
     final scopeDept = scope.department;
-    if (scopeDept != null &&
-        scopeDept.isNotEmpty &&
-        studentDepartment != null &&
-        studentDepartment.trim().isNotEmpty) {
+    if (scopeDept != null && scopeDept.isNotEmpty) {
+      if (studentDepartment == null || studentDepartment.trim().isEmpty) {
+        return scope.assignedStudentIds.isEmpty;
+      }
       return normalizeBranch(scopeDept) == normalizeBranch(studentDepartment);
     }
 
