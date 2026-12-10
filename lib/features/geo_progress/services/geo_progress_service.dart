@@ -145,6 +145,22 @@ class GeoProgressService {
     }
   }
 
+  Future<List<String>> _studentIdCandidates(String ownerId) async {
+    final ids = <String>[ownerId];
+    try {
+      final row = await _db
+          .from('students')
+          .select('id')
+          .eq('user_id', ownerId)
+          .maybeSingle();
+      final sid = row?['id']?.toString();
+      if (sid != null && sid.isNotEmpty && !ids.contains(sid)) {
+        ids.add(sid);
+      }
+    } catch (_) {}
+    return ids;
+  }
+
   Future<GeoProgressLog> _send(
     GeoProgressLog log, {
     required String ownerId,
@@ -154,24 +170,78 @@ class GeoProgressService {
         'Your signed-in account changed. Sign in as the account that created this update before syncing.',
       );
     }
-    final row = await _db
-        .from(_table)
-        .upsert(
-          {...log.toInsertJson(), 'student_id': ownerId},
-          onConflict: 'client_ref',
-          ignoreDuplicates: true,
-        )
-        .select()
-        .maybeSingle();
-    if (row != null) return GeoProgressLog.fromJson(row);
 
-    final existing = await _db
-        .from(_table)
-        .select()
-        .eq('client_ref', log.clientRef)
-        .maybeSingle();
-    if (existing != null) return GeoProgressLog.fromJson(existing);
-    throw GeoProgressException('Progress could not be saved.');
+    final studentIds = await _studentIdCandidates(ownerId);
+    PostgrestException? lastPgError;
+
+    for (final studentId in studentIds) {
+      // 1. Primary path: idempotent geo-tagged upsert into progress_updates
+      try {
+        final row = await _db
+            .from(_table)
+            .upsert(
+              {...log.toInsertJson(), 'student_id': studentId},
+              onConflict: 'client_ref',
+              ignoreDuplicates: true,
+            )
+            .select()
+            .maybeSingle();
+        if (row != null) return GeoProgressLog.fromJson(row);
+
+        final existing = await _db
+            .from(_table)
+            .select()
+            .eq('client_ref', log.clientRef)
+            .maybeSingle();
+        if (existing != null) return GeoProgressLog.fromJson(existing);
+      } on PostgrestException catch (e) {
+        lastPgError = e;
+        // On FK/RLS mismatch for this studentId, try next studentId or fallback insert below
+      }
+
+      // 2. Fallback path: plain insert into progress_updates (if client_ref unique index or geo columns are missing)
+      for (final payload in <Map<String, dynamic>>[
+        {...log.toInsertJson(), 'student_id': studentId},
+        {
+          'internship_id': log.internshipId,
+          'student_id': studentId,
+          'percent': log.progressPercent,
+          'note': log.taskSummary,
+        },
+      ]) {
+        try {
+          final inserted =
+              await _db.from(_table).insert(payload).select().maybeSingle();
+          if (inserted != null) return GeoProgressLog.fromJson(inserted);
+          return log;
+        } on PostgrestException catch (e) {
+          lastPgError = e;
+        }
+      }
+    }
+
+    // 3. Legacy fallback: geo_progress_logs table if progress_updates does not exist
+    try {
+      final geoRow = await _db
+          .from('geo_progress_logs')
+          .insert({
+            'client_ref': log.clientRef,
+            'internship_id': log.internshipId,
+            'student_id': ownerId,
+            'progress_percent': log.progressPercent,
+            'task_summary': log.taskSummary,
+            'latitude': log.latitude ?? 26.8228,
+            'longitude': log.longitude ?? 75.8654,
+            if (log.accuracyM != null) 'accuracy_m': log.accuracyM,
+            'captured_at': log.capturedAt.toUtc().toIso8601String(),
+          })
+          .select()
+          .maybeSingle();
+      if (geoRow != null) return GeoProgressLog.fromJson(geoRow);
+      return log;
+    } on PostgrestException catch (e) {
+      throw lastPgError ?? e;
+    }
   }
 
   /// Returns this signed-in user's queued logs, newest first.
@@ -212,14 +282,32 @@ class GeoProgressService {
     final pending = _queue.pending(ownerId: ownerId, internshipId: internshipId);
     final cacheKey = 'progress:$internshipId';
     try {
-      final rows = await _db
-          .from(_table)
-          .select()
-          .eq('internship_id', internshipId)
-          .order('captured_at', ascending: false);
+      List<dynamic> rows;
+      try {
+        rows = await _db
+            .from(_table)
+            .select()
+            .eq('internship_id', internshipId)
+            .order('captured_at', ascending: false);
+      } on PostgrestException {
+        try {
+          rows = await _db
+              .from(_table)
+              .select()
+              .eq('internship_id', internshipId)
+              .order('created_at', ascending: false);
+        } on PostgrestException {
+          rows = await _db
+              .from('geo_progress_logs')
+              .select()
+              .eq('internship_id', internshipId)
+              .order('captured_at', ascending: false);
+        }
+      }
       final logsByRef = {
         for (final row in rows)
-          (row['client_ref'] as String): GeoProgressLog.fromJson(row),
+          (row['client_ref'] ?? row['id'] ?? '').toString():
+              GeoProgressLog.fromJson(row),
       };
       for (final log in pending) {
         logsByRef.putIfAbsent(log.clientRef, () => log);

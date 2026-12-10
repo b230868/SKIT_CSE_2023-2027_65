@@ -7,46 +7,138 @@ import '../../../core/utils.dart';
 import '../models/internship.dart';
 
 class InternshipService {
-  static const _bucket = 'internship-docs';
-  final SupabaseClient _c = Supabase.instance.client;
+  InternshipService({SupabaseClient? client}) : _customClient = client;
 
-  String get _uid => _c.auth.currentUser?.id ?? '';
+  static const _bucket = 'internship-docs';
+  final SupabaseClient? _customClient;
+  SupabaseClient get _c => _customClient ?? Supabase.instance.client;
+
+  String get _uid {
+    try {
+      return _c.auth.currentUser?.id ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
 
   // Holds in-memory internship submissions created during local sessions
   static final List<Internship> _localInternships = [];
 
   static List<Internship> get sampleInternships => const <Internship>[];
 
+  Future<List<String>> _resolveStudentKeys(String ownerId) async {
+    final keys = <String>[ownerId];
+    try {
+      final row = await _c
+          .from('students')
+          .select('id')
+          .eq('user_id', ownerId)
+          .maybeSingle();
+      final sid = row?['id']?.toString();
+      if (sid != null && sid.isNotEmpty && !keys.contains(sid)) {
+        keys.add(sid);
+      }
+    } catch (_) {}
+    return keys;
+  }
+
+  Future<List<Internship>> _reconcileApprovalStatuses(
+    List<Internship> items,
+  ) async {
+    if (items.isEmpty) return items;
+    final pendingIds = items
+        .where((i) => i.status.toLowerCase() == 'pending' && i.id.isNotEmpty)
+        .map((i) => i.id)
+        .toList();
+    if (pendingIds.isEmpty) return items;
+
+    try {
+      final reviewRows = await _c
+          .from('approval_reviews')
+          .select('internship_id, status, review_stage, created_at')
+          .inFilter('internship_id', pendingIds)
+          .order('created_at', ascending: false);
+
+      final latestStatusByInternship = <String, String>{};
+      for (final raw in reviewRows as List) {
+        final row = Map<String, dynamic>.from(raw as Map);
+        final iid = row['internship_id']?.toString() ?? '';
+        final status = row['status']?.toString().toLowerCase().trim() ?? '';
+        if (iid.isEmpty || status.isEmpty) continue;
+        latestStatusByInternship.putIfAbsent(iid, () => status);
+      }
+
+      if (latestStatusByInternship.isEmpty) return items;
+
+      return items.map((item) {
+        final resolved = latestStatusByInternship[item.id];
+        if (resolved == 'approved' || resolved == 'rejected') {
+          return item.copyWith(status: resolved);
+        }
+        return item;
+      }).toList();
+    } catch (_) {
+      return items;
+    }
+  }
+
   // ---------- internships ----------
   Future<List<Internship>> fetchMine() async {
     final ownerId = _uid;
-    if (_c.auth.currentUser == null || ownerId.isEmpty) {
+    User? user;
+    try {
+      user = _c.auth.currentUser;
+    } catch (_) {
+      user = null;
+    }
+    if (user == null || ownerId.isEmpty) {
       return _localInternships;
     }
     try {
-      final data = await _c
-          .from('internships')
-          .select()
-          .eq('student_id', ownerId)
-          .order('created_at', ascending: false);
-      final remoteList = data.map<Internship>(Internship.fromMap).toList();
+      final studentKeys = await _resolveStudentKeys(ownerId);
+      List<dynamic> data;
+      try {
+        data = await _c
+            .from('internships')
+            .select()
+            .inFilter('student_id', studentKeys)
+            .order('created_at', ascending: false);
+      } catch (_) {
+        data = await _c
+            .from('internships')
+            .select()
+            .eq('student_id', ownerId)
+            .order('created_at', ascending: false);
+      }
+
+      var remoteList = data
+          .map<Internship>((e) => Internship.fromMap(Map<String, dynamic>.from(e as Map)))
+          .toList();
+      remoteList = await _reconcileApprovalStatuses(remoteList);
+
       final combined = [..._localInternships, ...remoteList];
       if (combined.isNotEmpty) {
-        await CacheService.cacheData(
-          ownerId: ownerId,
-          key: 'internships',
-          data: combined.map(_internshipToMap).toList(),
-        );
+        try {
+          await CacheService.cacheData(
+            ownerId: ownerId,
+            key: 'internships',
+            data: combined.map(_internshipToMap).toList(),
+          );
+        } catch (_) {}
       }
       return combined;
     } on Exception catch (error) {
       if (!isNetworkError(error)) return _localInternships;
-      final cached = CacheService.getCachedData(
-        ownerId: ownerId,
-        key: 'internships',
-      );
-      if (cached == null) return _localInternships;
-      return _asMapList(cached).map(Internship.fromMap).toList();
+      try {
+        final cached = CacheService.getCachedData(
+          ownerId: ownerId,
+          key: 'internships',
+        );
+        if (cached == null) return _localInternships;
+        return _asMapList(cached).map(Internship.fromMap).toList();
+      } catch (_) {
+        return _localInternships;
+      }
     }
   }
 

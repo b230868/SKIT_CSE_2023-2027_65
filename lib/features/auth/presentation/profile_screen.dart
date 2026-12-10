@@ -207,8 +207,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final u = widget.user;
     final isStudent = u.role == 'student';
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
-      backgroundColor: AppTheme.paper,
       appBar: AppBar(title: const Text('Profile')),
       body: SafeArea(
         child: Center(
@@ -250,7 +250,11 @@ class _ProfileScreenState extends State<ProfileScreen> {
                               const SizedBox(height: 2),
                               Text(
                                 u.email,
-                                style: TextStyle(color: Colors.grey.shade700),
+                                style: TextStyle(
+                                  color: isDark
+                                      ? Colors.grey.shade400
+                                      : Colors.grey.shade700,
+                                ),
                               ),
                               const SizedBox(height: 6),
                               RoleBadge(role: u.role),
@@ -260,7 +264,9 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 Text(
                                   u.designation!,
                                   style: TextStyle(
-                                    color: Colors.grey.shade600,
+                                    color: isDark
+                                        ? Colors.grey.shade400
+                                        : Colors.grey.shade600,
                                     fontSize: 13,
                                     fontWeight: FontWeight.w500,
                                   ),

@@ -263,7 +263,7 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
         : (_currentProfile?.department != null &&
                   _currentProfile!.department!.trim().isNotEmpty
               ? 'Department: ${_currentProfile!.department} & Assigned Mentees'
-              : 'Assigned Mentorship Scope');
+              : 'All Students • Mentorship Overview');
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -343,7 +343,6 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
                 crossAxisCount: crossAxisCount,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
-
                 childAspectRatio: crossAxisCount == 1 ? 2.4 : 1.4,
 
                 children: statItems

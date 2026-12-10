@@ -60,6 +60,19 @@ export const updateInternshipSchema = z.object({
 export const createProgressUpdateSchema = z.object({
   progress_percentage: z.number().int().min(0).max(100),
   update_text: z.string().min(3).max(1000),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
+  accuracy_m: z.number().min(0).optional(),
+  client_ref: z.string().regex(UUID_REGEX, "Invalid client_ref UUID").optional(),
+  captured_at: z.string().refine((val) => !isNaN(Date.parse(val)), "Invalid captured_at").optional(),
+});
+
+export const createInternshipDocumentSchema = z.object({
+  doc_type: z
+    .enum(["resume", "offer_letter", "noc", "certificate", "other"])
+    .default("other"),
+  file_name: z.string().min(1).max(300),
+  file_path: z.string().min(1).max(500),
 });
 
 export const createApprovalReviewSchema = z.object({

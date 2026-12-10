@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme.dart';
 import '../../../core/utils.dart';
 import '../../../core/widgets/status_chip.dart';
-import '../../../screens/student/notification_screen.dart';
+import '../../student/widgets/student_notification_bell.dart';
 import '../data/internship_service.dart';
 import '../models/internship.dart';
 import 'internship_detail_screen.dart';
@@ -56,19 +56,24 @@ class _InternshipListScreenState extends State<InternshipListScreen> {
 
   Widget _buildFilterChip(String label, String value, int count) {
     final isSelected = _selectedFilter == value;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return FilterChip(
       selected: isSelected,
       label: Text('$label ($count)'),
       labelStyle: TextStyle(
         fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-        color: isSelected ? Colors.white : AppTheme.ink,
+        color: isSelected
+            ? Colors.white
+            : (isDark ? Colors.grey.shade200 : AppTheme.ink),
         fontSize: 12,
       ),
-      selectedColor: AppTheme.ink,
-      backgroundColor: Colors.white,
+      selectedColor: isDark ? AppTheme.saffron : AppTheme.ink,
+      backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
       checkmarkColor: Colors.white,
       side: BorderSide(
-        color: isSelected ? AppTheme.ink : AppTheme.slateBorder,
+        color: isSelected
+            ? (isDark ? AppTheme.saffron : AppTheme.ink)
+            : (isDark ? Colors.grey.shade700 : AppTheme.slateBorder),
       ),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       onSelected: (_) => setState(() => _selectedFilter = value),
@@ -81,7 +86,7 @@ class _InternshipListScreenState extends State<InternshipListScreen> {
       appBar: AppBar(
         title: const Text('My Internships'),
         actions: const [
-          NotificationBell(),
+          StudentNotificationBell(),
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(

@@ -26,7 +26,10 @@ class ReportService {
     _cachedFor = null;
   }
 
-  Future<ReportSummary> studentSummary({bool force = false}) async {
+  Future<ReportSummary> studentSummary({
+    bool force = false,
+    String? internshipId,
+  }) async {
     // Fixed: a signed-out or expired session used to crash with a null error.
     final user = _db.auth.currentUser;
     bool isDefaultClient = false;
@@ -37,31 +40,36 @@ class ReportService {
       throw StateError('Your session has expired. Please sign in again.');
     }
     final uid = user?.id ?? '';
+    final cacheKey = '${uid}_${internshipId ?? 'all'}';
     final at = _cachedAt;
     if (!force &&
         _cached != null &&
         uid.isNotEmpty &&
-        _cachedFor == uid &&
+        _cachedFor == cacheKey &&
         at != null &&
         DateTime.now().difference(at).inSeconds < _cacheSeconds) {
       return _cached!;
     }
     ReportSummary result;
-    try {
-      final raw = await _db.rpc('get_student_analytics');
-      result = ReportSummary.fromMap(Map<String, dynamic>.from(raw as Map));
-    } catch (_) {
+    if (internshipId != null && internshipId.isNotEmpty) {
+      result = await _fromTables(uid, internshipId: internshipId);
+    } else {
       try {
-        final raw = await _db.rpc('student_report_data');
-        result = _fromJson(Map<String, dynamic>.from(raw as Map));
+        final raw = await _db.rpc('get_student_analytics');
+        result = ReportSummary.fromMap(Map<String, dynamic>.from(raw as Map));
       } catch (_) {
-        result = await _fromTables(uid);
+        try {
+          final raw = await _db.rpc('student_report_data');
+          result = _fromJson(Map<String, dynamic>.from(raw as Map));
+        } catch (_) {
+          result = await _fromTables(uid);
+        }
       }
     }
     if (uid.isNotEmpty) {
       _cached = result;
       _cachedAt = DateTime.now();
-      _cachedFor = uid;
+      _cachedFor = cacheKey;
     }
     return result;
   }
@@ -91,6 +99,7 @@ class ReportService {
     required int approved,
     required int pending,
     required int rejected,
+    int completed = 0,
     required Map<String, int> docs,
     required List<ProgressPoint> history,
     required String? name,
@@ -107,6 +116,7 @@ class ReportService {
       approved: approved,
       pending: pending,
       rejected: rejected,
+      completed: completed,
       documentsUploaded: docs.values.fold<int>(0, (a, b) => a + b),
       latestProgress: latest,
       documentsByType: docs,
@@ -132,6 +142,7 @@ class ReportService {
       approved: _int(j['approved']),
       pending: _int(j['pending']),
       rejected: _int(j['rejected']),
+      completed: _int(j['completed']),
       docs: _countMap(j['documents_by_type']),
       history: history,
       name: j['student_name'] as String?,
@@ -142,10 +153,165 @@ class ReportService {
 
   // ---------- fallback path ----------
 
-  Future<ReportSummary> _fromTables(String uid) async {
-    final apps = await _db.from('applications').select('status').eq('student_id', uid);
-    final docRows = await _db.from('documents').select('doc_type').eq('student_id', uid);
-    final progRows = await _db.from('progress_logs').select().eq('student_id', uid);
+  String _docCategoryFromName(String fileName) {
+    final lower = fileName.toLowerCase();
+    if (lower.endsWith('.pdf')) return 'pdf';
+    if (lower.endsWith('.png') ||
+        lower.endsWith('.jpg') ||
+        lower.endsWith('.jpeg')) {
+      return 'image';
+    }
+    if (lower.endsWith('.docx')) return 'docx';
+    if (lower.endsWith('.doc')) return 'doc';
+    return 'other';
+  }
+
+  Future<ReportSummary> _fromTables(String uid, {String? internshipId}) async {
+    final studentKeys = <String>[uid];
+    if (uid.isNotEmpty) {
+      try {
+        final sRow = await _db
+            .from('students')
+            .select('id')
+            .eq('user_id', uid)
+            .maybeSingle();
+        final sid = sRow?['id']?.toString();
+        if (sid != null && sid.isNotEmpty && !studentKeys.contains(sid)) {
+          studentKeys.add(sid);
+        }
+      } catch (_) {}
+    }
+
+    final hasInternshipFilter = internshipId != null && internshipId.isNotEmpty;
+
+    List<dynamic> apps = const [];
+    try {
+      var q = _db
+          .from('internships')
+          .select('id, status, progress')
+          .inFilter('student_id', studentKeys);
+      if (hasInternshipFilter) q = q.eq('id', internshipId);
+      apps = await q;
+    } catch (internshipsError) {
+      try {
+        var q = _db
+            .from('applications')
+            .select('id, status')
+            .inFilter('student_id', studentKeys);
+        if (hasInternshipFilter) q = q.eq('id', internshipId);
+        apps = await q;
+      } catch (_) {
+        throw internshipsError;
+      }
+    }
+
+    // Reconcile status with approval_reviews when internships.status is still pending
+    final resolvedApps = apps
+        .map((a) => Map<String, dynamic>.from(a as Map))
+        .toList();
+    final pendingIds = resolvedApps
+        .where((a) =>
+            (a['status'] ?? '').toString().toLowerCase() == 'pending' &&
+            a['id'] != null)
+        .map((a) => a['id'].toString())
+        .toList();
+    if (pendingIds.isNotEmpty) {
+      try {
+        final reviews = await _db
+            .from('approval_reviews')
+            .select('internship_id, status, created_at')
+            .inFilter('internship_id', pendingIds)
+            .order('created_at', ascending: false);
+        final latestByInternship = <String, String>{};
+        for (final r in reviews as List) {
+          final rm = Map<String, dynamic>.from(r as Map);
+          final iid = rm['internship_id']?.toString() ?? '';
+          final st = rm['status']?.toString().toLowerCase().trim() ?? '';
+          if (iid.isNotEmpty && st.isNotEmpty) {
+            latestByInternship.putIfAbsent(iid, () => st);
+          }
+        }
+        for (final app in resolvedApps) {
+          final resolved = latestByInternship[app['id']?.toString() ?? ''];
+          if (resolved == 'approved' || resolved == 'rejected') {
+            app['status'] = resolved;
+          }
+        }
+      } catch (_) {}
+    }
+
+    final docs = <String, int>{};
+    try {
+      var q = _db
+          .from('internship_documents')
+          .select('file_name')
+          .inFilter('student_id', studentKeys);
+      if (hasInternshipFilter) q = q.eq('internship_id', internshipId);
+      final canonicalDocs = await q;
+      for (final d in canonicalDocs) {
+        final type = _docCategoryFromName((d['file_name'] ?? '').toString());
+        docs[type] = (docs[type] ?? 0) + 1;
+      }
+    } catch (_) {}
+
+    if (docs.isEmpty) {
+      try {
+        var q = _db
+            .from('documents')
+            .select('doc_type')
+            .inFilter('student_id', studentKeys);
+        if (hasInternshipFilter) q = q.eq('internship_id', internshipId);
+        final docRows = await q;
+        for (final d in docRows) {
+          final type = (d['doc_type'] ?? 'other').toString();
+          docs[type] = (docs[type] ?? 0) + 1;
+        }
+      } catch (_) {}
+    }
+
+    final history = <ProgressPoint>[];
+    try {
+      List<dynamic> updateRows;
+      try {
+        var q = _db
+            .from('progress_updates')
+            .select('percent, captured_at, created_at')
+            .inFilter('student_id', studentKeys);
+        if (hasInternshipFilter) q = q.eq('internship_id', internshipId);
+        updateRows = await q.order('captured_at', ascending: true);
+      } catch (_) {
+        var q = _db
+            .from('progress_updates')
+            .select('percent, created_at')
+            .inFilter('student_id', studentKeys);
+        if (hasInternshipFilter) q = q.eq('internship_id', internshipId);
+        updateRows = await q.order('created_at', ascending: true);
+      }
+      for (int i = 0; i < updateRows.length; i++) {
+        final r = Map<String, dynamic>.from(updateRows[i]);
+        history.add(
+          ProgressPoint(
+            weekNo: i + 1,
+            progress: _int(r['percent']),
+            recordedAt: _date(r['captured_at'] ?? r['created_at']),
+          ),
+        );
+      }
+    } catch (_) {}
+
+    if (history.isEmpty) {
+      try {
+        var q = _db
+            .from('progress_logs')
+            .select()
+            .inFilter('student_id', studentKeys);
+        if (hasInternshipFilter) q = q.eq('internship_id', internshipId);
+        final progRows = await q;
+        for (final r in progRows) {
+          history.add(_point(Map<String, dynamic>.from(r)));
+        }
+      } catch (_) {}
+    }
 
     String? name;
     var unread = 0;
@@ -153,8 +319,30 @@ class ReportService {
     try {
       final prof = await _db.from('profiles').select('full_name').eq('id', uid).maybeSingle();
       name = prof?['full_name'] as String?;
-      final notifRows = await _db.from('notifications').select('type, is_read').eq('user_id', uid);
-      for (final n in notifRows) {
+      final ownerFilter = studentKeys.length > 1
+          ? studentKeys
+              .expand((k) => ['user_id.eq.$k', 'recipient_id.eq.$k'])
+              .join(',')
+          : 'user_id.eq.$uid,recipient_id.eq.$uid';
+      List<dynamic> notifRows;
+      try {
+        notifRows = await _db
+            .from('notifications')
+            .select('type, is_read, internship_id, reference_id')
+            .or(ownerFilter);
+      } catch (_) {
+        notifRows = await _db
+            .from('notifications')
+            .select('type, is_read')
+            .eq('user_id', uid);
+      }
+      for (final raw in notifRows) {
+        final n = Map<String, dynamic>.from(raw as Map);
+        if (hasInternshipFilter) {
+          final linked =
+              n['internship_id']?.toString() ?? n['reference_id']?.toString();
+          if (linked != internshipId) continue;
+        }
         final type = (n['type'] ?? 'general').toString();
         notifications[type] = (notifications[type] ?? 0) + 1;
         if (n['is_read'] != true) unread++;
@@ -163,26 +351,48 @@ class ReportService {
       // Profile or notification tables unavailable: the rest of the report still works.
     }
 
-    int count(String status) => apps.where((a) => a['status'] == status).length;
+    int count(String status) => resolvedApps
+        .where((a) => (a['status'] ?? '').toString().toLowerCase() == status)
+        .length;
 
-    final docs = <String, int>{};
-    for (final d in docRows) {
-      final type = (d['doc_type'] ?? 'other').toString();
-      docs[type] = (docs[type] ?? 0) + 1;
-    }
-    final history =
-        progRows.map<ProgressPoint>((r) => _point(Map<String, dynamic>.from(r))).toList();
+    final maxInternshipProgress = resolvedApps.fold<int>(
+      0,
+      (prev, app) {
+        final p = _int(app['progress']);
+        return p > prev ? p : prev;
+      },
+    );
 
-    return _build(
-      total: apps.length,
-      approved: count('approved'),
+    final summary = _build(
+      total: resolvedApps.length,
+      approved: count('approved') + count('active') + count('verified'),
       pending: count('pending'),
       rejected: count('rejected'),
+      completed: count('completed'),
       docs: docs,
       history: history,
       name: name,
       unread: unread,
       notifications: notifications,
     );
+
+    if (summary.latestProgress == 0 && maxInternshipProgress > 0) {
+      return ReportSummary(
+        totalApplications: summary.totalApplications,
+        approved: summary.approved,
+        pending: summary.pending,
+        rejected: summary.rejected,
+        completed: summary.completed,
+        documentsUploaded: summary.documentsUploaded,
+        latestProgress: maxInternshipProgress,
+        documentsByType: summary.documentsByType,
+        progressHistory: summary.progressHistory,
+        studentName: summary.studentName,
+        unreadNotifications: summary.unreadNotifications,
+        notificationsByType: summary.notificationsByType,
+      );
+    }
+
+    return summary;
   }
 }

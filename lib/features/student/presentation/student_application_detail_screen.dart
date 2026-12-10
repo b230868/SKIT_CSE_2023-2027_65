@@ -1,13 +1,16 @@
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/theme.dart';
 import '../../../core/utils.dart';
 import '../../../core/widgets/status_chip.dart';
 import '../../../models/student_models.dart';
+import '../../../screens/student/progress_analytics_screen.dart';
 import '../../../services/document_progress_service.dart';
 import '../../../shared/widgets/empty_state_view.dart';
 import '../../../shared/widgets/stepper_timeline.dart';
+import '../../geo_progress/services/geo_progress_service.dart';
 
 class StudentApplicationDetailScreen extends StatefulWidget {
   final Application application;
@@ -63,6 +66,17 @@ class _StudentApplicationDetailScreenState extends State<StudentApplicationDetai
       appBar: AppBar(
         title: Text(job.title),
         actions: [
+          IconButton(
+            tooltip: 'Progress Analytics',
+            icon: const Icon(Icons.analytics_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => ProgressAnalyticsScreen(
+                  initialInternshipId: widget.application.id,
+                ),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: 'Refresh',
             icon: const Icon(Icons.refresh),
@@ -405,7 +419,7 @@ class _DocumentsTabState extends State<_DocumentsTab> {
       return;
     }
 
-    setState(() => _busy = true);
+      setState(() => _busy = true);
     try {
       await widget.service.upload(widget.applicationId, _type, file);
       if (!mounted) return;
@@ -415,6 +429,52 @@ class _DocumentsTabState extends State<_DocumentsTab> {
       if (mounted) showSnack(context, 'Upload failed. Try again.', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _openDocument(DocumentItem doc) async {
+    final svc = widget.service;
+    if (svc is! DocumentProgressService || doc.filePath == null) return;
+    try {
+      final url = await svc.signedUrl(doc);
+      await launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication);
+    } catch (_) {
+      if (mounted) {
+        showSnack(context, 'Could not open the document.', error: true);
+      }
+    }
+  }
+
+  Future<void> _deleteDocument(DocumentItem doc) async {
+    final svc = widget.service;
+    if (svc is! DocumentProgressService || doc.filePath == null) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete document?'),
+        content: Text('Remove "${doc.fileName}" from this application?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await svc.deleteDocument(doc, widget.applicationId);
+      if (!mounted) return;
+      showSnack(context, 'Document deleted');
+      widget.onUploaded();
+    } catch (_) {
+      if (mounted) {
+        showSnack(context, 'Could not delete the document.', error: true);
+      }
     }
   }
 
@@ -471,6 +531,9 @@ class _DocumentsTabState extends State<_DocumentsTab> {
                 itemCount: docs.length,
                 itemBuilder: (context, i) {
                   final d = docs[i];
+                  final canManage =
+                      widget.service is DocumentProgressService &&
+                      d.filePath != null;
                   return Card(
                     elevation: 0,
                     margin: const EdgeInsets.only(bottom: 10),
@@ -485,6 +548,28 @@ class _DocumentsTabState extends State<_DocumentsTab> {
                       ),
                       title: Text(_docTypes[d.docType] ?? d.docType),
                       subtitle: Text('${d.fileName} · ${fmtDate(d.uploadedAt)}'),
+                      onTap: canManage ? () => _openDocument(d) : null,
+                      trailing: canManage
+                          ? Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: 'Open document',
+                                  icon: const Icon(Icons.open_in_new, size: 18),
+                                  onPressed: () => _openDocument(d),
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete document',
+                                  icon: const Icon(
+                                    Icons.delete_outline,
+                                    size: 18,
+                                    color: Colors.redAccent,
+                                  ),
+                                  onPressed: () => _deleteDocument(d),
+                                ),
+                              ],
+                            )
+                          : null,
                     ),
                   );
                 },
@@ -518,6 +603,29 @@ class _ProgressTabState extends State<_ProgressTab> {
   final _summaryController = TextEditingController();
   double _sliderValue = 0;
   bool _busy = false;
+  bool _syncing = false;
+
+  Future<void> _syncPending() async {
+    if (_syncing) return;
+    setState(() => _syncing = true);
+    try {
+      final res = await GeoProgressService().syncPendingProgress();
+      if (!mounted) return;
+      showSnack(
+        context,
+        res.remainingCount == 0
+            ? 'Synced ${res.syncedCount} queued progress update(s).'
+            : '${res.syncedCount} synced, ${res.remainingCount} still pending.',
+      );
+      widget.onLogged();
+    } catch (_) {
+      if (mounted) {
+        showSnack(context, 'Could not sync right now.', error: true);
+      }
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -534,13 +642,17 @@ class _ProgressTabState extends State<_ProgressTab> {
       : logs.map((l) => l.weekNo).reduce((a, b) => a > b ? a : b) + 1;
 
   Future<void> _submitProgress(List<ProgressLog> logs) async {
-    if (_summaryController.text.trim().isEmpty) {
-      showSnack(context, 'Please enter a summary of tasks completed.');
+    if (_summaryController.text.trim().length < 3) {
+      showSnack(
+        context,
+        'Please enter a summary of tasks completed (at least 3 characters).',
+      );
       return;
     }
     final nextWeek = _nextWeek(logs);
-    final target = _sliderValue.round();
     final current = _overall(logs);
+    final target = (_sliderValue < current ? current.toDouble() : _sliderValue)
+        .round();
 
     if (target < current) {
       showSnack(context, 'Progress cannot decrease below $current%.');
@@ -557,10 +669,11 @@ class _ProgressTabState extends State<_ProgressTab> {
       );
       if (!mounted) return;
       _summaryController.clear();
+      _sliderValue = target.toDouble();
       showSnack(context, 'Week $nextWeek progress logged!');
       widget.onLogged();
-    } catch (_) {
-      if (mounted) showSnack(context, 'Could not save progress.', error: true);
+    } catch (e) {
+      if (mounted) showSnack(context, 'Could not save progress: $e', error: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -647,20 +760,33 @@ class _ProgressTabState extends State<_ProgressTab> {
                         style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
                       ),
                       const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Slider(
-                              value: _sliderValue < overall ? overall.toDouble() : _sliderValue,
-                              min: 0,
-                              max: 100,
-                              divisions: 20,
-                              label: '${_sliderValue.round()}%',
-                              onChanged: (v) => setState(() => _sliderValue = v),
-                            ),
-                          ),
-                          Text('${_sliderValue.round()}%', style: const TextStyle(fontWeight: FontWeight.w700)),
-                        ],
+                      Builder(
+                        builder: (context) {
+                          final effectiveValue = _sliderValue < overall
+                              ? overall.toDouble()
+                              : _sliderValue;
+                          return Row(
+                            children: [
+                              Expanded(
+                                child: Slider(
+                                  value: effectiveValue,
+                                  min: 0,
+                                  max: 100,
+                                  divisions: 20,
+                                  label: '${effectiveValue.round()}%',
+                                  onChanged: (v) => setState(
+                                    () => _sliderValue =
+                                        v < overall ? overall.toDouble() : v,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${effectiveValue.round()}%',
+                                style: const TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                            ],
+                          );
+                        },
                       ),
                       TextField(
                         controller: _summaryController,
@@ -682,12 +808,54 @@ class _ProgressTabState extends State<_ProgressTab> {
                     ],
                   ),
                 ),
+              )
+            else
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: Colors.orange.shade200),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.lock_outline, color: Colors.orange.shade800),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Weekly progress logging unlocks once your internship application is approved.',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: Colors.orange.shade900,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             const SizedBox(height: 16),
 
-            const Text(
-              'Weekly Progress Logs',
-              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Weekly Progress Logs',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                ),
+                if (logs.any((l) => l.isPendingSync))
+                  TextButton.icon(
+                    onPressed: _syncing ? null : _syncPending,
+                    icon: _syncing
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.sync, size: 18),
+                    label: const Text('Sync offline'),
+                  ),
+              ],
             ),
             const SizedBox(height: 10),
 
@@ -715,7 +883,54 @@ class _ProgressTabState extends State<_ProgressTab> {
                       ),
                     ),
                     title: Text('${l.progress}% Complete'),
-                    subtitle: Text(l.summary),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(l.summary),
+                        if (l.latitude != null && l.longitude != null) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.location_on,
+                                size: 13,
+                                color: Colors.blueGrey,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                '${l.latitude!.toStringAsFixed(4)}°, ${l.longitude!.toStringAsFixed(4)}°'
+                                '${l.accuracyM != null ? ' (±${l.accuracyM!.toStringAsFixed(0)}m)' : ''}',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.blueGrey,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                        if (l.isPendingSync) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              Icon(
+                                Icons.cloud_off,
+                                size: 13,
+                                color: Colors.orange.shade800,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Cached offline (Hive) - pending sync',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: Colors.orange.shade800,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
                     trailing: Text('Week ${l.weekNo}', style: const TextStyle(fontSize: 11)),
                   ),
                 ),

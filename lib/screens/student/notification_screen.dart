@@ -1,17 +1,30 @@
 import 'package:flutter/material.dart';
+
+import '../../core/widgets/sync_status_banner.dart';
+import '../../features/internship/presentation/internship_detail_screen.dart';
+import '../../features/placement/presentation/screens/placement_notice_detail_screen.dart';
+import '../../features/placement/presentation/screens/student_placements_hub_screen.dart';
+import '../../features/student/presentation/student_application_detail_screen.dart';
 import '../../models/notification_models.dart';
 import '../../services/notification_service.dart';
-import 'application_detail_screen.dart';
+import 'alerts_screen.dart';
 
-IconData _iconFor(String type) => switch (type) {
+IconData _iconFor(String type) => switch (type.toLowerCase()) {
       'application' => Icons.assignment_turned_in_outlined,
       'document' => Icons.description_outlined,
+      'itr_approved' => Icons.check_circle_outline,
+      'itr_rejected' => Icons.cancel_outlined,
+      'itr_changes_requested' => Icons.edit_note_outlined,
       'progress' => Icons.timeline,
+      'alert' => Icons.warning_amber_rounded,
+      'placement' => Icons.campaign_outlined,
+      'query' => Icons.question_answer_outlined,
+      'noc' => Icons.verified_outlined,
       _ => Icons.notifications_outlined,
     };
 
 /// Integrated workflow: tapping a notification marks it read and opens the
-/// related application (documents / progress). Swipe left to delete.
+/// related application, placement notice, query, or NOC request. Swipe left to delete.
 class NotificationScreen extends StatefulWidget {
   final NotificationDataSource? service;
 
@@ -23,8 +36,10 @@ class NotificationScreen extends StatefulWidget {
 
 class _NotificationScreenState extends State<NotificationScreen> {
   late final NotificationDataSource _svc;
-  late final Stream<List<AppNotification>> _stream;
+  late Stream<List<AppNotification>> _stream;
   final Set<String> _hidden = {}; // dismissed locally until the stream catches up
+  final Set<String> _readLocally = {};
+  String _filter = 'all'; // 'all' | 'unread' | 'alert'
 
   @override
   void initState() {
@@ -33,21 +48,66 @@ class _NotificationScreenState extends State<NotificationScreen> {
     _stream = _svc.watch();
   }
 
+  bool _isRead(AppNotification n) => n.isRead || _readLocally.contains(n.id);
+
   void _toast(String msg) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  Future<void> _refresh() async {
+    setState(() {
+      _stream = _svc.watch();
+    });
+    await _svc.list().catchError((_) => <AppNotification>[]);
+  }
+
   Future<void> _markAllRead() async {
     try {
       await _svc.markAllRead();
+      if (mounted) {
+        setState(() {});
+      }
     } catch (_) {
       _toast('Could not mark notifications as read. Try again.');
     }
   }
 
   Future<void> _open(AppNotification n) async {
-    if (!n.isRead) await _svc.markRead(n.id).catchError((_) {});
+    if (!_isRead(n)) {
+      setState(() => _readLocally.add(n.id));
+      await _svc.markRead(n.id).catchError((_) {});
+    }
+    if (!mounted) return;
+
+    final noticeId = n.noticeId;
+    if (noticeId != null && noticeId.isNotEmpty) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => PlacementNoticeDetailScreen(noticeId: noticeId),
+        ),
+      );
+      return;
+    }
+
+    if (n.type == 'query' || n.queryId != null) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => const StudentPlacementsHubScreen(initialTabIndex: 1),
+        ),
+      );
+      return;
+    }
+
+    if (n.type == 'noc' || n.nocRequestId != null) {
+      await Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => const StudentPlacementsHubScreen(initialTabIndex: 2),
+        ),
+      );
+      return;
+    }
+
     final appId = n.applicationId;
     if (appId == null) return;
     try {
@@ -55,7 +115,9 @@ class _NotificationScreenState extends State<NotificationScreen> {
       if (!mounted) return;
       if (app == null) return _toast('That application is no longer available.');
       await Navigator.of(context).push(
-        MaterialPageRoute(builder: (_) => ApplicationDetailScreen(application: app)),
+        MaterialPageRoute(
+          builder: (_) => StudentApplicationDetailScreen(application: app),
+        ),
       );
     } catch (_) {
       _toast('Could not open the application. Try again.');
@@ -79,60 +141,149 @@ class _NotificationScreenState extends State<NotificationScreen> {
       appBar: AppBar(
         title: const Text('Notifications'),
         actions: [
+          IconButton(
+            tooltip: 'Progress & milestone alerts',
+            icon: const Icon(Icons.warning_amber_rounded),
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => AlertsScreen(
+                    onOpenInternship: (id) {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => InternshipDetailScreen(internshipId: id),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
           TextButton(
             onPressed: _markAllRead,
             child: const Text('Mark all read'),
           ),
         ],
       ),
-      body: StreamBuilder<List<AppNotification>>(
-        stream: _stream,
-        builder: (context, s) {
-          if (s.connectionState == ConnectionState.waiting) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (s.hasError) {
-            return const Center(child: Text('Could not load notifications.'));
-          }
-          final list = (s.data ?? const <AppNotification>[])
-              .where((n) => !_hidden.contains(n.id))
-              .toList();
-          if (list.isEmpty) {
-            return const Center(child: Text('No notifications yet.'));
-          }
-          return ListView.separated(
-            itemCount: list.length,
-            separatorBuilder: (_, _) => const Divider(height: 1),
-            itemBuilder: (context, i) {
-              final n = list[i];
-              return Dismissible(
-                key: ValueKey(n.id),
-                direction: DismissDirection.endToStart,
-                background: Container(
-                  color: scheme.errorContainer,
-                  alignment: Alignment.centerRight,
-                  padding: const EdgeInsets.only(right: 20),
-                  child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
+      body: Column(
+        children: [
+          const SyncStatusBanner(),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+            child: Row(
+              children: [
+                FilterChip(
+                  label: const Text('All'),
+                  selected: _filter == 'all',
+                  onSelected: (_) => setState(() => _filter = 'all'),
                 ),
-                onDismissed: (_) => _delete(n),
-                child: ListTile(
-                  leading: CircleAvatar(
-                    backgroundColor:
-                        n.isRead ? scheme.surfaceContainerHighest : scheme.primaryContainer,
-                    child: Icon(_iconFor(n.type)),
+                const SizedBox(width: 8),
+                FilterChip(
+                  label: const Text('Unread'),
+                  selected: _filter == 'unread',
+                  onSelected: (_) => setState(() => _filter = 'unread'),
+                ),
+                const SizedBox(width: 8),
+                FilterChip(
+                  label: const Text('Alerts'),
+                  selected: _filter == 'alert',
+                  onSelected: (_) => setState(() => _filter = 'alert'),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: StreamBuilder<List<AppNotification>>(
+              stream: _stream,
+              builder: (context, s) {
+                if (s.connectionState == ConnectionState.waiting && !s.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (s.hasError) {
+                  return const Center(child: Text('Could not load notifications.'));
+                }
+                final all = (s.data ?? const <AppNotification>[])
+                    .where((n) => !_hidden.contains(n.id))
+                    .toList();
+                final list = all.where((n) {
+                  if (_filter == 'unread') return !_isRead(n);
+                  if (_filter == 'alert') return n.type.toLowerCase() == 'alert';
+                  return true;
+                }).toList();
+
+                if (list.isEmpty) {
+                  return RefreshIndicator(
+                    onRefresh: _refresh,
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: [
+                        const SizedBox(height: 120),
+                        Center(
+                          child: Text(
+                            _filter == 'all'
+                                ? 'No notifications yet.'
+                                : 'No matching notifications.',
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }
+
+                return RefreshIndicator(
+                  onRefresh: _refresh,
+                  child: ListView.separated(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    itemCount: list.length,
+                    separatorBuilder: (_, _) => const Divider(height: 1),
+                    itemBuilder: (context, i) {
+                      final n = list[i];
+                      final read = _isRead(n);
+                      final hasLink = n.applicationId != null ||
+                          n.noticeId != null ||
+                          n.queryId != null ||
+                          n.nocRequestId != null;
+                      return Dismissible(
+                        key: ValueKey(n.id),
+                        direction: DismissDirection.endToStart,
+                        background: Container(
+                          color: scheme.errorContainer,
+                          alignment: Alignment.centerRight,
+                          padding: const EdgeInsets.only(right: 20),
+                          child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
+                        ),
+                        onDismissed: (_) => _delete(n),
+                        child: ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor: read
+                                ? scheme.surfaceContainerHighest
+                                : scheme.primaryContainer,
+                            child: Icon(_iconFor(n.type)),
+                          ),
+                          title: Text(
+                            n.title,
+                            style: TextStyle(
+                              fontWeight: read ? FontWeight.normal : FontWeight.bold,
+                            ),
+                          ),
+                          subtitle: Text(n.body),
+                          trailing: hasLink
+                              ? const Icon(Icons.chevron_right)
+                              : (read
+                                    ? null
+                                    : const Icon(Icons.circle, size: 10, color: Colors.blue)),
+                          onTap: () => _open(n),
+                        ),
+                      );
+                    },
                   ),
-                  title: Text(n.title,
-                      style: TextStyle(fontWeight: n.isRead ? FontWeight.normal : FontWeight.bold)),
-                  subtitle: Text(n.body),
-                  trailing: n.applicationId != null
-                      ? const Icon(Icons.chevron_right)
-                      : (n.isRead ? null : const Icon(Icons.circle, size: 10, color: Colors.blue)),
-                  onTap: () => _open(n),
-                ),
-              );
-            },
-          );
-        },
+                );
+              },
+            ),
+          ),
+        ],
       ),
     );
   }

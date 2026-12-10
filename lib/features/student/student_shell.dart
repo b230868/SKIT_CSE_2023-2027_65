@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/storage/cache_service.dart';
 import '../../core/theme.dart';
+import '../../services/sync_coordinator.dart';
 import '../auth/models/app_user.dart';
 import '../auth/presentation/profile_screen.dart';
 import '../internship/presentation/internship_list_screen.dart';
@@ -37,6 +38,7 @@ class _StudentShellState extends State<StudentShell> {
     super.initState();
     _user = widget.user;
     _loadThemePreference();
+    SyncCoordinator.instance.start();
   }
 
   void _loadThemePreference() {

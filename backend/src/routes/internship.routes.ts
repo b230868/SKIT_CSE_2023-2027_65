@@ -19,8 +19,13 @@ router.get("/:id", InternshipController.getById);
 // Update internship details
 router.patch("/:id", InternshipController.update);
 
-// Progress updates
+// Progress updates (supports geo-tagged updates)
 router.get("/:id/progress", InternshipController.getProgress);
 router.post("/:id/progress", InternshipController.addProgress);
+
+// Documents attached to an internship
+router.get("/:id/documents", InternshipController.getDocuments);
+router.post("/:id/documents", InternshipController.addDocument);
+router.delete("/:id/documents/:docId", InternshipController.deleteDocument);
 
 export default router;

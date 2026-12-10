@@ -292,10 +292,10 @@ export class ReportsController {
         });
 
         // Auto-fit column widths based on maximum length
-        worksheet.columns.forEach((column) => {
+        worksheet.columns.forEach((column: Partial<ExcelJS.Column>) => {
           let maxLength = column.header ? column.header.length : 10;
           if (column.eachCell) {
-            column.eachCell({ includeEmpty: false }, (cell) => {
+            column.eachCell({ includeEmpty: false }, (cell: ExcelJS.Cell) => {
               const val = cell.value ? cell.value.toString() : "";
               if (val.length > maxLength) {
                 maxLength = val.length;
@@ -306,10 +306,10 @@ export class ReportsController {
         });
 
         // Thin borders on data rows
-        worksheet.eachRow((row, rowNumber) => {
+        worksheet.eachRow((row: ExcelJS.Row, rowNumber: number) => {
           if (rowNumber > 1) {
             row.alignment = { vertical: "middle" };
-            row.eachCell((cell) => {
+            row.eachCell((cell: ExcelJS.Cell) => {
               cell.border = {
                 top: { style: "thin", color: { argb: "FFE5E7EB" } },
                 bottom: { style: "thin", color: { argb: "FFE5E7EB" } },

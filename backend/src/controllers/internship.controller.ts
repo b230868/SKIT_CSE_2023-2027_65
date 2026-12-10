@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from "express";
+import { Prisma } from "../../generated/prisma/client";
 import { prisma } from "../config/db";
 import { ApiError, sendSuccess } from "../utils/response";
 import { AuthUser } from "../middleware/auth";
@@ -8,6 +9,7 @@ import {
   createInternshipSchema,
   updateInternshipSchema,
   createProgressUpdateSchema,
+  createInternshipDocumentSchema,
 } from "../utils/validators";
 
 function getStudentIdentifiers(user?: AuthUser): string[] {
@@ -396,6 +398,23 @@ export class InternshipController {
 
       await assertInternshipAccess(req.user, internship);
 
+      let geoUpdates: any[] = [];
+      try {
+        geoUpdates = await prisma.$queryRaw<any[]>`
+          SELECT id, internship_id, student_id, percent AS progress_percentage, note AS update_text,
+                 latitude, longitude, accuracy_m, client_ref, captured_at, created_at
+          FROM public.progress_updates
+          WHERE internship_id = ${id}::uuid
+          ORDER BY COALESCE(captured_at, created_at) DESC
+        `;
+      } catch {
+        // progress_updates table unavailable; fall back to internship_progress_updates
+      }
+
+      if (geoUpdates.length > 0) {
+        return sendSuccess(res, geoUpdates, { count: geoUpdates.length });
+      }
+
       const updates = await prisma.internship_progress_updates.findMany({
         where: { internship_id: id },
         orderBy: { created_at: "desc" },
@@ -417,7 +436,7 @@ export class InternshipController {
 
   /**
    * POST /internships/:id/progress
-   * Adds a new progress update and updates internship progress percentage.
+   * Adds a new (optionally geo-tagged) progress update and updates internship progress percentage.
    */
   static async addProgress(req: Request, res: Response, next: NextFunction) {
     try {
@@ -444,6 +463,52 @@ export class InternshipController {
 
       await assertInternshipAccess(req.user, internship);
 
+      const hasGeoTag =
+        validated.latitude !== undefined ||
+        validated.longitude !== undefined ||
+        validated.client_ref !== undefined;
+
+      if (hasGeoTag) {
+        try {
+          const capturedAt = validated.captured_at
+            ? new Date(validated.captured_at)
+            : new Date();
+          const inserted = await prisma.$queryRaw<any[]>`
+            INSERT INTO public.progress_updates (
+              internship_id, student_id, percent, note, latitude, longitude, accuracy_m, client_ref, captured_at
+            )
+            VALUES (
+              ${id}::uuid,
+              ${req.user.profileId}::uuid,
+              ${validated.progress_percentage},
+              ${validated.update_text},
+              ${validated.latitude ?? null},
+              ${validated.longitude ?? null},
+              ${validated.accuracy_m ?? null},
+              ${validated.client_ref ?? null}::uuid,
+              ${capturedAt}
+            )
+            ON CONFLICT (client_ref) DO UPDATE SET
+              percent = EXCLUDED.percent,
+              note = EXCLUDED.note
+            RETURNING *
+          `;
+          await prisma.internships.update({
+            where: { id },
+            data: {
+              progress: validated.progress_percentage,
+              updated_at: new Date(),
+            },
+          });
+          return sendSuccess(res, inserted[0], {
+            statusCode: 201,
+            message: "Geo-tagged progress update logged successfully",
+          });
+        } catch {
+          // Fall through to internship_progress_updates if progress_updates table/columns are unavailable
+        }
+      }
+
       const [newUpdate] = await prisma.$transaction([
         prisma.internship_progress_updates.create({
           data: {
@@ -465,6 +530,160 @@ export class InternshipController {
       return sendSuccess(res, newUpdate, {
         statusCode: 201,
         message: "Progress update logged successfully",
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * GET /internships/:id/documents
+   * Lists documents attached to an internship.
+   */
+  static async getDocuments(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = typeof req.params.id === "string" ? req.params.id : req.params.id?.[0] || "";
+      if (!isValidUuid(id)) {
+        throw ApiError.badRequest("Invalid internship ID: must be a valid UUID");
+      }
+
+      const internship = await prisma.internships.findUnique({
+        where: { id },
+        select: { id: true, student_id: true, industry_id: true, company_name: true },
+      });
+      if (!internship) {
+        throw ApiError.notFound(`Internship with ID '${id}' was not found`);
+      }
+
+      await assertInternshipAccess(req.user, internship);
+
+      let docs: any[] = [];
+      try {
+        docs = await prisma.$queryRaw<any[]>`
+          SELECT id, internship_id, student_id, file_name, file_path, created_at
+          FROM public.internship_documents
+          WHERE internship_id = ${id}::uuid
+          ORDER BY created_at DESC
+        `;
+      } catch {
+        try {
+          docs = await prisma.$queryRaw<any[]>`
+            SELECT id, internship_id, student_id, doc_type, file_name, file_path, uploaded_at AS created_at
+            FROM public.documents
+            WHERE internship_id = ${id}::uuid
+            ORDER BY uploaded_at DESC
+          `;
+        } catch {
+          docs = [];
+        }
+      }
+
+      return sendSuccess(res, docs, { count: docs.length });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * POST /internships/:id/documents
+   * Records uploaded document metadata for an internship.
+   */
+  static async addDocument(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = typeof req.params.id === "string" ? req.params.id : req.params.id?.[0] || "";
+      if (!isValidUuid(id)) {
+        throw ApiError.badRequest("Invalid internship ID: must be a valid UUID");
+      }
+      if (!req.user) {
+        throw ApiError.unauthorized("Authentication required");
+      }
+
+      const validated = createInternshipDocumentSchema.parse(req.body);
+
+      const internship = await prisma.internships.findUnique({
+        where: { id },
+        select: { id: true, student_id: true, industry_id: true, company_name: true },
+      });
+      if (!internship) {
+        throw ApiError.notFound(`Internship with ID '${id}' was not found`);
+      }
+
+      await assertInternshipAccess(req.user, internship);
+
+      let created: any = null;
+      try {
+        const rows = await prisma.$queryRaw<any[]>(Prisma.sql`
+          INSERT INTO public.internship_documents (internship_id, student_id, file_name, file_path)
+          VALUES (${id}::uuid, ${req.user.profileId}::uuid, ${validated.file_name}, ${validated.file_path})
+          RETURNING *
+        `);
+        created = rows[0];
+      } catch {
+        const rows = await prisma.$queryRaw<any[]>(Prisma.sql`
+          INSERT INTO public.documents (internship_id, student_id, doc_type, file_name, file_path)
+          VALUES (${id}::uuid, ${req.user.profileId}::uuid, ${validated.doc_type}, ${validated.file_name}, ${validated.file_path})
+          RETURNING *
+        `);
+        created = rows[0];
+      }
+
+      return sendSuccess(res, created, {
+        statusCode: 201,
+        message: "Document recorded successfully",
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * DELETE /internships/:id/documents/:docId
+   * Deletes an uploaded document record for an internship.
+   */
+  static async deleteDocument(req: Request, res: Response, next: NextFunction) {
+    try {
+      const id = typeof req.params.id === "string" ? req.params.id : req.params.id?.[0] || "";
+      const docId = typeof req.params.docId === "string" ? req.params.docId : req.params.docId?.[0] || "";
+      if (!isValidUuid(id) || !isValidUuid(docId)) {
+        throw ApiError.badRequest("Invalid internship or document ID: must be a valid UUID");
+      }
+
+      const internship = await prisma.internships.findUnique({
+        where: { id },
+        select: { id: true, student_id: true, industry_id: true, company_name: true },
+      });
+      if (!internship) {
+        throw ApiError.notFound(`Internship with ID '${id}' was not found`);
+      }
+
+      await assertInternshipAccess(req.user, internship);
+
+      let deletedCount = 0;
+      try {
+        deletedCount = await prisma.$executeRaw`
+          DELETE FROM public.internship_documents
+          WHERE id = ${docId}::uuid AND internship_id = ${id}::uuid
+        `;
+      } catch {
+        deletedCount = 0;
+      }
+      if (deletedCount === 0) {
+        try {
+          deletedCount = await prisma.$executeRaw`
+            DELETE FROM public.documents
+            WHERE id = ${docId}::uuid AND internship_id = ${id}::uuid
+          `;
+        } catch {
+          deletedCount = 0;
+        }
+      }
+
+      if (deletedCount === 0) {
+        throw ApiError.notFound(`Document with ID '${docId}' was not found`);
+      }
+
+      return sendSuccess(res, { id: docId, deleted: true }, {
+        message: "Document deleted successfully",
       });
     } catch (error) {
       next(error);

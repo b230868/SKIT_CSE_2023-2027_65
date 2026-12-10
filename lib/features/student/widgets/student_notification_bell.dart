@@ -7,21 +7,30 @@ import '../../../services/notification_service.dart';
 import '../../internship/presentation/internship_detail_screen.dart';
 import '../../placement/presentation/screens/placement_notice_detail_screen.dart';
 import '../../placement/presentation/screens/student_placements_hub_screen.dart';
+import '../presentation/student_application_detail_screen.dart';
 
 /// Notification bell with live unread badge.
 /// Tapping it opens a quick preview modal of the top 5 notifications
 /// with inline mark-as-read and a "See all" link.
-class StudentNotificationBell extends StatelessWidget {
+class StudentNotificationBell extends StatefulWidget {
   final NotificationDataSource? service;
 
   const StudentNotificationBell({super.key, this.service});
 
   @override
-  Widget build(BuildContext context) {
-    final svc = service ?? NotificationService();
+  State<StudentNotificationBell> createState() =>
+      _StudentNotificationBellState();
+}
 
+class _StudentNotificationBellState extends State<StudentNotificationBell> {
+  late final NotificationDataSource _svc =
+      widget.service ?? NotificationService();
+  late final Stream<List<AppNotification>> _stream = _svc.watch();
+
+  @override
+  Widget build(BuildContext context) {
     return StreamBuilder<List<AppNotification>>(
-      stream: svc.watch(),
+      stream: _stream,
       builder: (context, snapshot) {
         final notifications = snapshot.data ?? const <AppNotification>[];
         final unreadCount = notifications.where((n) => !n.isRead).length;
@@ -33,7 +42,7 @@ class StudentNotificationBell extends StatelessWidget {
             isLabelVisible: unreadCount > 0,
             child: const Icon(Icons.notifications_outlined),
           ),
-          onPressed: () => _showQuickPreview(context, svc, notifications),
+          onPressed: () => _showQuickPreview(context, _svc, notifications),
         );
       },
     );
@@ -44,17 +53,21 @@ class StudentNotificationBell extends StatelessWidget {
     NotificationDataSource svc,
     List<AppNotification> notifications,
   ) {
-    final isWide = MediaQuery.of(context).size.width >= 600;
+    final screenSize = MediaQuery.sizeOf(context);
+    final isWide = screenSize.width >= 600;
 
     if (isWide) {
-      showDialog(
+      final maxWidth = (screenSize.width * 0.9).clamp(280.0, 480.0);
+      final maxHeight = (screenSize.height * 0.8).clamp(320.0, 560.0);
+      showDialog<void>(
         context: context,
         builder: (ctx) => Dialog(
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
           ),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480, maxHeight: 580),
+          child: SizedBox(
+            width: maxWidth,
+            height: maxHeight,
             child: _QuickPreviewSheet(
               service: svc,
               notifications: notifications,
@@ -63,7 +76,7 @@ class StudentNotificationBell extends StatelessWidget {
         ),
       );
     } else {
-      showModalBottomSheet(
+      showModalBottomSheet<void>(
         context: context,
         isScrollControlled: true,
         shape: const RoundedRectangleBorder(
@@ -108,6 +121,9 @@ class _QuickPreviewSheetState extends State<_QuickPreviewSheet> {
   IconData _iconFor(String type) => switch (type.toLowerCase()) {
     'application' => Icons.assignment_turned_in_outlined,
     'document' => Icons.description_outlined,
+    'itr_approved' => Icons.check_circle_outline,
+    'itr_rejected' => Icons.cancel_outlined,
+    'itr_changes_requested' => Icons.edit_note_outlined,
     'progress' => Icons.timeline,
     'alert' => Icons.warning_amber_rounded,
     'placement' => Icons.campaign_outlined,
@@ -178,6 +194,21 @@ class _QuickPreviewSheetState extends State<_QuickPreviewSheet> {
             MaterialPageRoute(
               builder: (_) =>
                   InternshipDetailScreen(internshipId: internship.id),
+            ),
+          );
+          return;
+        }
+      } catch (_) {}
+    }
+
+    final appId = n.applicationId;
+    if (appId != null) {
+      try {
+        final app = await widget.service.applicationFor(appId);
+        if (mounted && app != null) {
+          await Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => StudentApplicationDetailScreen(application: app),
             ),
           );
         }
@@ -340,6 +371,7 @@ class _QuickPreviewSheetState extends State<_QuickPreviewSheet> {
                               onPressed: () => _markRead(n.id),
                             ),
                           if (n.internshipId != null ||
+                              n.applicationId != null ||
                               n.noticeId != null ||
                               n.queryId != null ||
                               n.nocRequestId != null)
@@ -380,6 +412,11 @@ class _QuickPreviewSheetState extends State<_QuickPreviewSheet> {
                 icon: const Icon(Icons.open_in_new, size: 14),
                 label: const Text('See all notifications'),
                 style: FilledButton.styleFrom(
+                  minimumSize: const Size(0, 36),
+                  backgroundColor: isDark
+                      ? const Color(0xFF1E293B)
+                      : const Color(0xFFEFF6FF),
+                  foregroundColor: isDark ? Colors.white : AppTheme.ink,
                   padding: const EdgeInsets.symmetric(
                     horizontal: 14,
                     vertical: 8,

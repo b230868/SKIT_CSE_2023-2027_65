@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/theme.dart';
@@ -6,6 +8,7 @@ import '../../core/widgets/empty_state_widget.dart';
 import '../../core/widgets/status_chip.dart';
 import '../../models/notification_models.dart';
 import '../../models/student_models.dart';
+import '../../screens/student/alerts_screen.dart';
 import '../../services/notification_service.dart';
 import '../../shared/widgets/animated_count_card.dart';
 import '../../shared/widgets/error_state_view.dart';
@@ -48,11 +51,24 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   late Future<List<Internship>> _future;
   late Future<List<AppNotification>> _notifFuture;
   late Future<List<PlacementNotice>> _noticesFuture;
+  StreamSubscription<void>? _notifUpdateSub;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _notifUpdateSub = NotificationService.updates.listen((_) {
+      if (!mounted) return;
+      setState(() {
+        _notifFuture = _notifService.list();
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _notifUpdateSub?.cancel();
+    super.dispose();
   }
 
   void _load() {
@@ -128,6 +144,9 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
   IconData _iconForType(String type) => switch (type.toLowerCase()) {
     'application' => Icons.assignment_turned_in_outlined,
     'document' => Icons.description_outlined,
+    'itr_approved' => Icons.check_circle_outline,
+    'itr_rejected' => Icons.cancel_outlined,
+    'itr_changes_requested' => Icons.edit_note_outlined,
     'progress' => Icons.timeline,
     'alert' => Icons.warning_amber_rounded,
     'placement' => Icons.campaign_outlined,
@@ -145,6 +164,21 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
       appBar: AppBar(
         title: const Text('Prashikshan'),
         actions: [
+          IconButton(
+            tooltip: 'Progress & Milestone Alerts',
+            icon: const Icon(Icons.warning_amber_outlined),
+            onPressed: () => Navigator.of(context).push(
+              MaterialPageRoute(
+                builder: (_) => AlertsScreen(
+                  onOpenInternship: (id) => Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => InternshipDetailScreen(internshipId: id),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
           IconButton(
             tooltip: 'My Reports & Analytics',
             icon: const Icon(Icons.bar_chart_outlined),
@@ -176,7 +210,10 @@ class _StudentDashboardScreenState extends State<StudentDashboardScreen> {
                 .length;
             final approved = items.where((i) {
               final s = i.status.toLowerCase();
-              return s == 'approved' || s == 'active' || s == 'completed';
+              return s == 'approved' ||
+                  s == 'active' ||
+                  s == 'completed' ||
+                  s == 'verified';
             }).length;
             final avg = items.isEmpty
                 ? 0

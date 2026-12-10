@@ -27,6 +27,8 @@ class NotificationService implements NotificationDataSource {
   static final StreamController<void> _updateController =
       StreamController<void>.broadcast();
 
+  static Stream<void> get updates => _updateController.stream;
+
   static void emitUpdate() {
     if (!_updateController.isClosed) {
       _updateController.add(null);
@@ -38,19 +40,74 @@ class NotificationService implements NotificationDataSource {
     final userId = _currentUserId;
     List<AppNotification> items = [];
     if (userId != null && userId.isNotEmpty) {
+      String? studentTableId;
       try {
-        final rows = await _db
-            .from('notifications')
-            .select()
+        final sRow = await _db
+            .from('students')
+            .select('id')
             .eq('user_id', userId)
-            .order('created_at', ascending: false);
+            .maybeSingle();
+        studentTableId = sRow?['id']?.toString();
+      } catch (_) {}
+
+      final ownerFilter = (studentTableId != null &&
+              studentTableId.isNotEmpty &&
+              studentTableId != userId)
+          ? 'user_id.eq.$userId,recipient_id.eq.$userId,user_id.eq.$studentTableId,recipient_id.eq.$studentTableId'
+          : 'user_id.eq.$userId,recipient_id.eq.$userId';
+
+      try {
+        List<dynamic> rows;
+        try {
+          rows = await _db
+              .from('notifications')
+              .select()
+              .or(ownerFilter)
+              .order('created_at', ascending: false);
+        } catch (_) {
+          try {
+            rows = await _db
+                .from('notifications')
+                .select()
+                .or('user_id.eq.$userId,recipient_id.eq.$userId')
+                .order('created_at', ascending: false);
+          } catch (_) {
+            try {
+              rows = await _db
+                  .from('notifications')
+                  .select()
+                  .eq('user_id', userId)
+                  .order('created_at', ascending: false);
+            } catch (_) {
+              rows = await _db
+                  .from('notifications')
+                  .select()
+                  .eq('recipient_id', userId)
+                  .order('created_at', ascending: false);
+            }
+          }
+        }
         items = rows
             .map<AppNotification>((r) => AppNotification.fromMap(r))
             .toList();
-      } catch (_) {}
+      } catch (_) {
+        try {
+          items = await NotificationCacheService(client: _db).getCached();
+        } catch (_) {}
+      }
     }
 
-    final combined = [...NotificationCacheService.localNotifications, ...items];
+    final byId = <String, AppNotification>{};
+    for (final n in NotificationCacheService.localNotifications) {
+      byId[n.id] = n;
+    }
+    for (final n in items) {
+      byId.putIfAbsent(n.id, () => n);
+    }
+
+    final combined = byId.values.toList()
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+
     return combined.map((n) {
       if (NotificationCacheService.isReadLocally(n.id)) {
         return n.copyWith(isRead: true);
@@ -64,6 +121,7 @@ class NotificationService implements NotificationDataSource {
   Stream<List<AppNotification>> watch() {
     late final StreamController<List<AppNotification>> controller;
     StreamSubscription? dbSub;
+    StreamSubscription? recipientSub;
     StreamSubscription? updateSub;
 
     void pushCurrent() async {
@@ -95,15 +153,94 @@ class NotificationService implements NotificationDataSource {
               pushCurrent();
             }, onError: (_) {});
           } catch (_) {}
+          try {
+            recipientSub = _db
+                .from('notifications')
+                .stream(primaryKey: ['id'])
+                .eq('recipient_id', userId)
+                .order('created_at', ascending: false)
+                .listen((_) {
+              pushCurrent();
+            }, onError: (_) {});
+          } catch (_) {}
         }
       },
       onCancel: () {
         dbSub?.cancel();
+        recipientSub?.cancel();
         updateSub?.cancel();
       },
     );
 
     return controller.stream;
+  }
+
+  static Future<String> _resolveProfileUserId(
+    SupabaseClient client,
+    String studentOrUserId,
+  ) async {
+    try {
+      final prof = await client
+          .from('profiles')
+          .select('id')
+          .eq('id', studentOrUserId)
+          .maybeSingle();
+      if (prof != null && prof['id'] != null) {
+        return prof['id'].toString();
+      }
+    } catch (_) {}
+
+    try {
+      final stud = await client
+          .from('students')
+          .select('user_id')
+          .eq('id', studentOrUserId)
+          .maybeSingle();
+      final uid = stud?['user_id']?.toString();
+      if (uid != null && uid.isNotEmpty) {
+        return uid;
+      }
+    } catch (_) {}
+
+    return studentOrUserId;
+  }
+
+  static String _textSafeType(String type) {
+    switch (type.toLowerCase().trim()) {
+      case 'itr_approved':
+      case 'itr_rejected':
+      case 'itr_changes_requested':
+        return 'document';
+      default:
+        return type;
+    }
+  }
+
+  static String _enumSafeType(String type, String title) {
+    final lowerType = type.toLowerCase().trim();
+    const validEnumValues = {
+      'itr_submitted',
+      'itr_changes_requested',
+      'itr_approved',
+      'itr_rejected',
+      'evaluation_pending',
+      'evaluation_submitted',
+      'verification_pending',
+      'verification_completed',
+      'system',
+    };
+    if (validEnumValues.contains(lowerType)) return lowerType;
+    final lowerTitle = title.toLowerCase();
+    if (lowerTitle.contains('itr') && lowerTitle.contains('approv')) {
+      return 'itr_approved';
+    }
+    if (lowerTitle.contains('itr') && lowerTitle.contains('reject')) {
+      return 'itr_rejected';
+    }
+    if (lowerTitle.contains('itr') && lowerTitle.contains('change')) {
+      return 'itr_changes_requested';
+    }
+    return 'system';
   }
 
   /// Dispatches a notification to a student across cloud database and local cache
@@ -113,34 +250,94 @@ class NotificationService implements NotificationDataSource {
     required String body,
     String type = 'document',
     String? internshipId,
+    SupabaseClient? client,
   }) async {
-    final notif = AppNotification(
-      id: 'notif-${DateTime.now().millisecondsSinceEpoch}',
-      title: title,
-      body: body,
-      type: type,
-      isRead: false,
-      createdAt: DateTime.now(),
-      applicationId: internshipId,
-    );
-    NotificationCacheService.addLocalNotification(notif);
-    emitUpdate();
+    SupabaseClient? db = client;
+    if (db == null) {
+      try {
+        db = Supabase.instance.client;
+      } catch (_) {
+        db = null;
+      }
+    }
+
+    final targetUserId =
+        db != null ? await _resolveProfileUserId(db, studentId) : studentId;
+
+    if (db == null || db.auth.currentUser?.id == targetUserId) {
+      final notif = AppNotification(
+        id: 'notif-${DateTime.now().millisecondsSinceEpoch}',
+        title: title,
+        body: body,
+        type: type,
+        isRead: false,
+        createdAt: DateTime.now(),
+        applicationId: internshipId,
+      );
+      NotificationCacheService.addLocalNotification(notif);
+      emitUpdate();
+    }
+
+    if (db == null) return;
+
+    var persisted = false;
+    final textType = _textSafeType(type);
+    final enumType = _enumSafeType(type, title);
 
     try {
-      final client = Supabase.instance.client;
-      final payload = <String, dynamic>{
-        'user_id': studentId,
-        'title': title,
-        'body': body,
-        'type': type,
-        'is_read': false,
-      };
-      if (internshipId != null) {
-        payload['internship_id'] = internshipId;
+      await db.rpc(
+        'create_user_notification',
+        params: {
+          'p_user_id': targetUserId,
+          'p_title': title,
+          'p_body': body,
+          'p_type': textType,
+          'p_internship_id': internshipId,
+        },
+      );
+      persisted = true;
+    } catch (_) {}
+
+    if (!persisted) {
+      final candidates = <Map<String, dynamic>>[
+        {
+          'user_id': targetUserId,
+          'title': title,
+          'body': body,
+          'type': textType,
+          'is_read': false,
+          'internship_id': ?internshipId,
+        },
+        {
+          'user_id': targetUserId,
+          'recipient_id': targetUserId,
+          'title': title,
+          'body': body,
+          'message': body,
+          'type': enumType,
+          'is_read': false,
+          'internship_id': ?internshipId,
+          if (internshipId != null) 'reference_type': 'internship',
+          'reference_id': ?internshipId,
+        },
+        {
+          'recipient_id': targetUserId,
+          'title': title,
+          'message': body,
+          'type': enumType,
+          'is_read': false,
+          if (internshipId != null) 'reference_type': 'internship',
+          'reference_id': ?internshipId,
+        },
+      ];
+
+      for (final payload in candidates) {
+        try {
+          await db.from('notifications').insert(payload);
+          persisted = true;
+          break;
+        } catch (_) {}
       }
-      await client.from('notifications').insert(payload);
-    } catch (_) {
-      // Best-effort in offline/mock environment
     }
 
     emitUpdate();
@@ -180,9 +377,25 @@ class NotificationService implements NotificationDataSource {
         await _db
             .from('notifications')
             .update({'is_read': true})
-            .eq('user_id', userId)
+            .or('user_id.eq.$userId,recipient_id.eq.$userId')
             .eq('is_read', false);
-      } catch (_) {}
+      } catch (_) {
+        try {
+          await _db
+              .from('notifications')
+              .update({'is_read': true})
+              .eq('user_id', userId)
+              .eq('is_read', false);
+        } catch (_) {
+          try {
+            await _db
+                .from('notifications')
+                .update({'is_read': true})
+                .eq('recipient_id', userId)
+                .eq('is_read', false);
+          } catch (_) {}
+        }
+      }
     } else {
       try {
         await _db
@@ -246,6 +459,22 @@ class NotificationService implements NotificationDataSource {
     if (internship != null) {
       return Application(internship);
     }
+
+    try {
+      final itrRow = await _db
+          .from('itrs')
+          .select('internship_id')
+          .eq('id', applicationId)
+          .maybeSingle();
+      final linkedInternshipId = itrRow?['internship_id']?.toString();
+      if (linkedInternshipId != null && linkedInternshipId.isNotEmpty) {
+        final linked = await internshipFor(linkedInternshipId);
+        if (linked != null) {
+          return Application(linked);
+        }
+      }
+    } catch (_) {}
+
     return null;
   }
 }

@@ -40,7 +40,9 @@ class AppNotification {
       type: (m['type'] ?? 'general') as String,
       isRead: (m['is_read'] ?? false) as bool,
       createdAt: DateTime.parse(m['created_at'] as String),
-      applicationId: (m['internship_id'] ?? m['application_id']) as String?,
+      applicationId:
+          (m['internship_id'] ?? m['application_id']) as String? ??
+          ((refType == 'internship' || refType == 'itr') ? refId : null),
       noticeId: m['notice_id']?.toString() ??
           (refType == 'placement_notice' ? refId : null),
       queryId: m['query_id']?.toString() ??
@@ -258,6 +260,30 @@ class ReportSummary {
       baselineProgress: toInt(j['baseline_progress']),
     );
   }
+
+  Map<String, dynamic> toMap() => {
+        'total_applications': totalApplications,
+        'approved': approved,
+        'pending': pending,
+        'rejected': rejected,
+        'completed': completed,
+        'documents_uploaded': documentsUploaded,
+        'latest_progress': latestProgress,
+        'documents_by_type': documentsByType,
+        'progress': [
+          for (final p in progressHistory)
+            {
+              'week_no': p.weekNo,
+              'progress': p.progress,
+              if (p.recordedAt != null)
+                'recorded_at': p.recordedAt!.toUtc().toIso8601String(),
+            },
+        ],
+        if (studentName != null) 'student_name': studentName,
+        'unread_notifications': unreadNotifications,
+        'notifications_by_type': notificationsByType,
+        'baseline_progress': baselineProgress,
+      };
 
   // ---- time window ----
 
