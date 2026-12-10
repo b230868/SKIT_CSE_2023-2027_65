@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../services/notification_service.dart';
 import '../models/itr_model.dart';
+import '../validators/itr_validator.dart';
 import 'itr_repository.dart';
 
 class SupabaseItrRepository implements ItrRepository {
@@ -15,6 +16,119 @@ class SupabaseItrRepository implements ItrRepository {
   SupabaseClient get _client => _customClient ?? Supabase.instance.client;
 
   static const String _bucketName = 'itr-files';
+
+  static const Set<String> _reviewerRoles = {
+    'industry',
+    'industry_supervisor',
+    'faculty',
+    'faculty_mentor',
+    'tp_officer',
+    'tnp',
+    'admin',
+  };
+
+  Future<({User user, Set<String> studentIds})> _requireAuthenticatedStudent() async {
+    final User? user;
+    try {
+      user = _client.auth.currentUser;
+    } catch (_) {
+      throw const ItrAuthorizationException('User session is unavailable.');
+    }
+    if (user == null) {
+      throw const ItrAuthorizationException('Authentication required to perform this action.');
+    }
+
+    final Map<String, dynamic>? profile;
+    try {
+      profile = await _client
+          .from('profiles')
+          .select('role, is_active')
+          .eq('id', user.id)
+          .maybeSingle();
+    } catch (e) {
+      throw ItrAuthorizationException(
+        'Unable to verify student account authorization: $e',
+      );
+    }
+
+    if (profile == null) {
+      throw const ItrAuthorizationException('Student profile record not found.');
+    }
+    if (profile['is_active'] == false) {
+      throw const ItrAuthorizationException('Your account is inactive.');
+    }
+    final role = (profile['role'] ?? '').toString().trim().toLowerCase();
+    if (role != 'student') {
+      throw const ItrAuthorizationException(
+        'Access denied: only student accounts can submit or edit student ITRs.',
+      );
+    }
+
+    final studentIds = <String>{};
+    try {
+      final student = await _client
+          .from('students')
+          .select('id')
+          .eq('user_id', user.id)
+          .maybeSingle();
+      if (student != null && student['id'] != null) {
+        studentIds.add(student['id'].toString());
+      }
+    } catch (_) {}
+
+    if (studentIds.isEmpty) {
+      throw const ItrAuthorizationException(
+        'Student enrollment record not found for this account.',
+      );
+    }
+
+    return (user: user, studentIds: studentIds);
+  }
+
+  Future<User> _requireReviewerAuthority() async {
+    final User? user;
+    try {
+      user = _client.auth.currentUser;
+    } catch (_) {
+      throw const ItrAuthorizationException('User session is unavailable.');
+    }
+    if (user == null) {
+      throw const ItrAuthorizationException('Authentication required to review or evaluate ITRs.');
+    }
+
+    final Map<String, dynamic>? profile;
+    try {
+      profile = await _client
+          .from('profiles')
+          .select('role, is_active')
+          .eq('id', user.id)
+          .maybeSingle();
+    } catch (e) {
+      throw ItrAuthorizationException(
+        'Unable to verify reviewer role authorization: $e',
+      );
+    }
+
+    if (profile == null) {
+      throw const ItrAuthorizationException('Reviewer profile record not found.');
+    }
+    if (profile['is_active'] == false) {
+      throw const ItrAuthorizationException('Your account is inactive.');
+    }
+    final role = (profile['role'] ?? '').toString().trim().toLowerCase();
+    if (!_reviewerRoles.contains(role)) {
+      throw const ItrAuthorizationException(
+        'Access denied: your account role is not authorized to review or evaluate ITRs.',
+      );
+    }
+
+    return user;
+  }
+
+  bool _isMissingColumnError(Object error) {
+    final msg = error.toString().toLowerCase();
+    return msg.contains('column') || msg.contains('pgrst204') || msg.contains('42703');
+  }
 
   @override
   Future<List<ItrModel>> getItrs() async {
@@ -349,7 +463,12 @@ class SupabaseItrRepository implements ItrRepository {
       reviewerName: item['reviewer_name']?.toString(),
       remarks: item['remarks']?.toString(),
       certificateStatus: item['certificate_status']?.toString(),
-      certificateUrl: item['certificate_url']?.toString(),
+      certificateUrl:
+          item['certificate_url']?.toString() ??
+          ((item['document_path']?.toString().contains('/certificate/') ??
+                  false)
+              ? item['document_path']?.toString()
+              : null),
       evaluationScore: (item['evaluation_score'] as num?)?.toDouble(),
       evaluationGrade: item['evaluation_grade']?.toString(),
     );
@@ -357,42 +476,205 @@ class SupabaseItrRepository implements ItrRepository {
 
   @override
   Future<void> submitItr(ItrModel itr) async {
+    ItrValidator.requireUuid(itr.id, 'ITR');
+    ItrValidator.requireUuid(itr.internshipId, 'internship');
+    ItrValidator.validateSubmission(itr, requireDocuments: false);
+
+    final auth = await _requireAuthenticatedStudent();
+
+    // 1. Verify associated internship exists, belongs to student, and is eligible
+    final internshipRow = await _client
+        .from('internships')
+        .select('id, student_id, status')
+        .eq('id', itr.internshipId)
+        .maybeSingle();
+
+    if (internshipRow == null) {
+      throw const ItrValidationException(
+        'Associated internship record does not exist.',
+      );
+    }
+
+    final internshipOwner = internshipRow['student_id']?.toString() ?? '';
+    if (!auth.studentIds.contains(internshipOwner)) {
+      throw const ItrAuthorizationException(
+        'Access denied: you are not associated with this internship.',
+      );
+    }
+
+    final internshipStatus =
+        (internshipRow['status'] ?? '').toString().trim().toLowerCase();
+    if (internshipStatus == 'cancelled' || internshipStatus == 'rejected') {
+      throw ItrStateException(
+        'Cannot submit ITR because the associated internship is "$internshipStatus".',
+      );
+    }
+
+    // 2. Verify existing ITR record, ownership, internship linkage, and lifecycle state
+    final existingItr = await _client
+        .from('itrs')
+        .select(
+          'id, internship_id, student_id, status, document_path, project_zip_path, presentation_path, project_presentation_path, project_ppt_path',
+        )
+        .eq('id', itr.id)
+        .maybeSingle();
+
+    if (existingItr == null) {
+      throw const ItrStateException('ITR record not found.');
+    }
+
+    if (existingItr['internship_id']?.toString() != itr.internshipId) {
+      throw const ItrValidationException(
+        'ITR does not match the specified internship.',
+      );
+    }
+
+    final itrOwner = existingItr['student_id']?.toString() ?? '';
+    if (!auth.studentIds.contains(itrOwner)) {
+      throw const ItrAuthorizationException(
+        'Access denied: you can only submit your own ITR.',
+      );
+    }
+
+    final currentStatus = existingItr['status']?.toString() ?? 'draft';
+    ItrValidator.validateCanSubmitStatus(currentStatus);
+
+    final effectiveZip =
+        (itr.projectZipPath != null && itr.projectZipPath!.trim().isNotEmpty)
+        ? itr.projectZipPath!.trim()
+        : existingItr['project_zip_path']?.toString().trim();
+
+    final effectivePpt =
+        (itr.presentationPath != null &&
+            itr.presentationPath!.trim().isNotEmpty)
+        ? itr.presentationPath!.trim()
+        : (existingItr['presentation_path']?.toString().trim().isNotEmpty ==
+                  true
+              ? existingItr['presentation_path']?.toString().trim()
+              : (existingItr['project_presentation_path']
+                            ?.toString()
+                            .trim()
+                            .isNotEmpty ==
+                        true
+                    ? existingItr['project_presentation_path']?.toString().trim()
+                    : existingItr['project_ppt_path']?.toString().trim()));
+
+    final effectiveDoc =
+        (itr.documentPath != null && itr.documentPath!.trim().isNotEmpty)
+        ? itr.documentPath!.trim()
+        : ((itr.certificateUrl != null &&
+                  itr.certificateUrl!.trim().isNotEmpty)
+              ? itr.certificateUrl!.trim()
+              : existingItr['document_path']?.toString().trim());
+
+    ItrValidator.validateSubmission(
+      itr.copyWith(
+        documentPath: effectiveDoc,
+        projectZipPath: effectiveZip,
+        presentationPath: effectivePpt,
+      ),
+      requireDocuments: true,
+    );
+
     final effectiveContent =
         (itr.content != null && itr.content!.trim().isNotEmpty)
         ? itr.content!.trim()
-        : itr.workDone?.trim();
+        : (itr.workDone ?? '').trim();
 
-    await _client
+    final effectiveWorkDone =
+        (itr.workDone != null && itr.workDone!.trim().isNotEmpty)
+        ? itr.workDone!.trim()
+        : effectiveContent;
+
+    final nowIso = DateTime.now().toIso8601String();
+
+    // 3. Atomic status-guarded update prevents duplicate/concurrent submissions.
+    //    Protected verification fields (`certificate_url`, `verified_at`, reviewer columns)
+    //    are deliberately excluded from student submissions.
+    final updatedRow = await _client
         .from('itrs')
         .update({
           'status': 'submitted',
           'content': effectiveContent,
-          'work_done': itr.workDone,
-          'technologies_used': itr.technologiesUsed,
-          'key_learnings': itr.keyLearnings,
-          'challenges_faced': itr.challengesFaced,
-          'document_path': itr.documentPath,
-          'project_zip_path': itr.projectZipPath,
-          'presentation_path': itr.presentationPath,
-          if (itr.certificateUrl != null) 'certificate_url': itr.certificateUrl,
-          if (itr.certificateUrl != null && (itr.certificateStatus == null || itr.certificateStatus == 'draft'))
-            'certificate_status': 'pending',
-          'submitted_at': DateTime.now().toIso8601String(),
+          'work_done': effectiveWorkDone,
+          'technologies_used': itr.technologiesUsed?.trim(),
+          'key_learnings': itr.keyLearnings?.trim(),
+          'challenges_faced': itr.challengesFaced?.trim(),
+          'document_path': effectiveDoc,
+          'project_zip_path': effectiveZip,
+          'presentation_path': effectivePpt,
+          'submitted_at': nowIso,
+          'updated_at': nowIso,
         })
         .eq('id', itr.id)
+        .eq('internship_id', itr.internshipId)
+        .inFilter('status', ItrValidator.submittableStatuses.toList())
         .select('id')
-        .single();
+        .maybeSingle();
+
+    if (updatedRow == null) {
+      throw const ItrStateException(
+        'Duplicate or concurrent submission blocked: ITR status changed before update completed.',
+      );
+    }
   }
 
   @override
   Future<void> updateItrStatus(String id, String status) async {
+
+    ItrValidator.requireUuid(id, 'ITR');
+    final normalizedStatus = ItrValidator.normalizeStatus(status);
+    if (!ItrValidator.allStatuses.contains(normalizedStatus)) {
+      throw ItrValidationException('Invalid ITR status "$status".');
+    }
+
+    final user = await _requireReviewerAuthority();
+
     final itrRow = await _findItrRow(id);
     final targetId = itrRow != null ? itrRow['id'].toString() : id;
 
-    await _client
+
+    final itrRow = await _client
         .from('itrs')
-        .update({'status': status})
-        .eq('id', targetId);
+        .select(
+          'id, student_id, internship_id, project_title, remarks, status, internships(internship_title, title, company_name)',
+        )
+        .or('id.eq.$id,internship_id.eq.$id')
+        .maybeSingle();
+
+    if (itrRow == null) {
+      throw const ItrStateException('ITR record not found.');
+    }
+
+    final targetId = itrRow['id'].toString();
+    final currentStatus = itrRow['status']?.toString() ?? 'draft';
+
+    ItrValidator.validateStatusTransition(
+      currentStatus: currentStatus,
+      nextStatus: normalizedStatus,
+    );
+
+    final nowIso = DateTime.now().toIso8601String();
+    final updatedRow = await _client
+        .from('itrs')
+        .update({
+          'status': normalizedStatus,
+          'reviewer_id': user.id,
+          'reviewed_at': nowIso,
+          if (normalizedStatus == 'approved' || normalizedStatus == 'verified')
+            'verified_at': nowIso,
+          'updated_at': nowIso,
+        })
+        .eq('id', targetId)
+        .eq('status', currentStatus)
+        .select('id')
+        .maybeSingle();
+
+    if (updatedRow == null) {
+      throw const ItrStateException(
+        'ITR status changed concurrently; please refresh and try again.',
+      );
+    }
 
     await _notifyItrStatusChange(
       itrOrInternshipId: id,
@@ -439,6 +721,55 @@ class SupabaseItrRepository implements ItrRepository {
     Map<String, dynamic>? knownItrRow,
   }) async {
     try {
+
+      final prevStatus = itrRow['status']?.toString().trim().toLowerCase();
+      final statusChanged = prevStatus != normalizedStatus;
+      final isApproved =
+          normalizedStatus == 'approved' || normalizedStatus == 'verified';
+      final isRejected = normalizedStatus == 'rejected';
+      // Live DB trigger `on_itr_status_changed` automatically handles transitions
+      // into approved, verified, rejected, or changes_requested.
+      final handledByDbTrigger =
+          statusChanged &&
+          (normalizedStatus == 'approved' ||
+              normalizedStatus == 'verified' ||
+              normalizedStatus == 'rejected' ||
+              normalizedStatus == 'changes_requested');
+      if (!handledByDbTrigger && (isApproved || isRejected)) {
+        final studentId = itrRow['student_id']?.toString();
+        final internshipId = itrRow['internship_id']?.toString();
+        final intern = itrRow['internships'] is Map
+            ? Map<String, dynamic>.from(itrRow['internships'] as Map)
+            : null;
+        final title =
+            itrRow['project_title']?.toString().trim().isNotEmpty == true
+            ? itrRow['project_title'].toString().trim()
+            : (intern?['internship_title']?.toString() ??
+                  intern?['title']?.toString() ??
+                  'Industrial Training Report');
+        final rem = itrRow['remarks']?.toString();
+
+        if (studentId != null) {
+          final studentUserRow = await _client
+              .from('students')
+              .select('user_id')
+              .eq('id', studentId)
+              .maybeSingle();
+          final recipientUserId =
+              studentUserRow?['user_id']?.toString() ?? studentId;
+          final notifTitle = isApproved ? 'ITR Approved' : 'ITR Rejected';
+          final notifBody = isApproved
+              ? 'Your Industrial Training Report (ITR) for $title has been approved by your Faculty Mentor.'
+              : 'Your Industrial Training Report (ITR) for $title was rejected by your Faculty Mentor.${rem != null && rem.trim().isNotEmpty ? ' Remarks: $rem' : ''}';
+
+          await NotificationService.notifyStudent(
+            studentId: recipientUserId,
+            title: notifTitle,
+            body: notifBody,
+            type: 'document',
+            internshipId: internshipId,
+          );
+
       final normalized = status.toLowerCase().trim();
       final isApproved = normalized == 'approved' || normalized == 'verified';
       final isRejected = normalized == 'rejected';
@@ -467,6 +798,7 @@ class SupabaseItrRepository implements ItrRepository {
           if ((title == null || title.trim().isEmpty) && rawTitle != null) {
             title = rawTitle.toString();
           }
+
         }
       } catch (_) {}
 
@@ -804,32 +1136,165 @@ class SupabaseItrRepository implements ItrRepository {
     required String remarks,
     String? reviewerName,
   }) async {
-    User? user;
-    try {
-      user = _client.auth.currentUser;
-    } catch (_) {
-      user = null;
-    }
-    final updates = <String, dynamic>{
-      'status': status,
-      'remarks': remarks,
-      'updated_at': DateTime.now().toIso8601String(),
-    };
+    ItrValidator.requireUuid(itrId, 'ITR');
+    final normalizedStatus = ItrValidator.normalizeStatus(status);
+    ItrValidator.validateReview(targetStatus: normalizedStatus, remarks: remarks);
 
-    if (user != null) {
-      updates['reviewer_id'] = user.id;
+    final user = await _requireReviewerAuthority();
+
+    final itrRow = await _client
+        .from('itrs')
+        .select(
+          'id, student_id, internship_id, project_title, status, internships(internship_title, title, company_name)',
+        )
+        .or('id.eq.$itrId,internship_id.eq.$itrId')
+        .maybeSingle();
+
+    if (itrRow == null) {
+      throw const ItrStateException('ITR record not found for review.');
     }
-    if (reviewerName != null && reviewerName.trim().isNotEmpty) {
-      updates['reviewer_name'] = reviewerName.trim();
+
+    final targetId = itrRow['id'].toString();
+    final currentStatus = itrRow['status']?.toString() ?? 'draft';
+
+    ItrValidator.validateStatusTransition(
+      currentStatus: currentStatus,
+      nextStatus: normalizedStatus,
+    );
+
+    if (currentStatus == 'verified') {
+      throw const ItrStateException(
+        'Verified ITR submissions are finalized and cannot be modified.',
+      );
     }
+
+    final shouldCallAtomicRpc =
+        normalizedStatus == 'approved' ||
+        normalizedStatus == 'verified' ||
+        normalizedStatus == 'rejected' ||
+        normalizedStatus == 'changes_requested' ||
+        normalizedStatus == 'under_review';
+
+    var usedAtomicRpc = false;
+    if (shouldCallAtomicRpc) {
+      try {
+        await _client.rpc(
+          'submit_itr_review_atomic',
+          params: {
+            'p_itr_id': targetId,
+            'p_status': normalizedStatus,
+            'p_remarks': remarks.trim(),
+            if (reviewerName != null && reviewerName.trim().isNotEmpty)
+              'p_reviewer_name': reviewerName.trim(),
+          },
+        );
+        usedAtomicRpc = true;
+      } on PostgrestException catch (e) {
+        final msg = e.message.toLowerCase();
+        final isMissingRpc =
+            e.code == 'PGRST202' ||
+            e.code == '42883' ||
+            msg.contains('could not find the function') ||
+            (msg.contains('function') && msg.contains('does not exist'));
+        if (!isMissingRpc) {
+          rethrow;
+        }
+      }
+    }
+
+
+    if (!usedAtomicRpc) {
+      final nowIso = DateTime.now().toIso8601String();
+      final updates = <String, dynamic>{
+        'status': normalizedStatus,
+        'remarks': remarks.trim(),
+        'reviewer_id': user.id,
+        'reviewed_at': nowIso,
+        'updated_at': nowIso,
+        if (normalizedStatus == 'approved' || normalizedStatus == 'verified')
+          'verified_at': nowIso,
+      };
+
+      if (reviewerName != null && reviewerName.trim().isNotEmpty) {
+        updates['reviewer_name'] = reviewerName.trim();
+      }
+
+      final updatedRow = await _client
+          .from('itrs')
+          .update(updates)
+          .eq('id', targetId)
+          .eq('status', currentStatus)
+          .select('id')
+          .maybeSingle();
 
     final itrRow = await _findItrRow(itrId);
     final targetId = itrRow != null ? itrRow['id'].toString() : itrId;
 
-    await _client
-        .from('itrs')
-        .update(updates)
-        .eq('id', targetId);
+
+      if (updatedRow == null) {
+        throw const ItrStateException(
+          'ITR was modified concurrently before review completed; please refresh and retry.',
+        );
+      }
+    }
+
+
+    // Notify student about approval/rejection/changes requested on their ITR
+    try {
+      final prevStatus = itrRow['status']?.toString().trim().toLowerCase();
+      final statusChanged = prevStatus != normalizedStatus;
+      final isApproved =
+          normalizedStatus == 'approved' || normalizedStatus == 'verified';
+      final isRejected = normalizedStatus == 'rejected';
+      final isChanges = normalizedStatus == 'changes_requested';
+      final handledByDbTrigger =
+          statusChanged &&
+          (normalizedStatus == 'approved' ||
+              normalizedStatus == 'verified' ||
+              normalizedStatus == 'rejected' ||
+              normalizedStatus == 'changes_requested');
+      if (!handledByDbTrigger && (isApproved || isRejected || isChanges)) {
+        final studentId = itrRow['student_id']?.toString();
+        final internshipId = itrRow['internship_id']?.toString();
+        final intern = itrRow['internships'] is Map
+            ? Map<String, dynamic>.from(itrRow['internships'] as Map)
+            : null;
+        final title =
+            itrRow['project_title']?.toString().trim().isNotEmpty == true
+            ? itrRow['project_title'].toString().trim()
+            : (intern?['internship_title']?.toString() ??
+                  intern?['title']?.toString() ??
+                  'Industrial Training Report');
+
+        if (studentId != null) {
+          final studentUserRow = await _client
+              .from('students')
+              .select('user_id')
+              .eq('id', studentId)
+              .maybeSingle();
+          final recipientUserId =
+              studentUserRow?['user_id']?.toString() ?? studentId;
+          final notifTitle = isApproved
+              ? 'ITR Approved'
+              : isRejected
+                  ? 'ITR Rejected'
+                  : 'ITR Changes Requested';
+          final notifBody = isApproved
+              ? 'Your Industrial Training Report (ITR) for $title has been approved.'
+              : isRejected
+                  ? 'Your Industrial Training Report (ITR) for $title was rejected.${remarks.trim().isNotEmpty ? ' Remarks: ${remarks.trim()}' : ''}'
+                  : 'Changes were requested for your Industrial Training Report (ITR) for $title.${remarks.trim().isNotEmpty ? ' Feedback: ${remarks.trim()}' : ''}';
+
+          await NotificationService.notifyStudent(
+            studentId: recipientUserId,
+            title: notifTitle,
+            body: notifBody,
+            type: 'document',
+            internshipId: internshipId,
+          );
+        }
+      }
+    } catch (_) {}
 
     // Notify student about approval/rejection/changes requested of their ITR
     await _notifyItrStatusChange(
@@ -838,22 +1303,39 @@ class SupabaseItrRepository implements ItrRepository {
       remarks: remarks,
       knownItrRow: itrRow,
     );
+
   }
 
   @override
   Future<void> saveEvaluation(EvaluationModel evaluation) async {
-    User? user;
-    try {
-      user = _client.auth.currentUser;
-    } catch (_) {
-      user = null;
+    ItrValidator.validateEvaluation(evaluation);
+    ItrValidator.requireUuid(evaluation.itrId, 'ITR');
+    ItrValidator.requireUuid(evaluation.internshipId, 'internship');
+
+    final user = await _requireReviewerAuthority();
+
+    final itrRow = await _client
+        .from('itrs')
+        .select('id, status')
+        .eq('id', evaluation.itrId)
+        .maybeSingle();
+
+    if (itrRow == null) {
+      throw const ItrStateException('ITR record not found for evaluation.');
+    }
+
+    final currentItrStatus = (itrRow['status'] ?? 'draft').toString().toLowerCase();
+    if (currentItrStatus == 'draft') {
+      throw const ItrStateException(
+        'Cannot evaluate an ITR while it is still in draft status.',
+      );
     }
 
     final evalData = evaluation.toMap();
     if (evalData['id'] == null || evalData['id'].toString().isEmpty) {
       evalData.remove('id');
     }
-    if (user != null && evaluation.evaluatorId.isEmpty) {
+    if (evaluation.evaluatorId.isEmpty) {
       evalData['evaluator_id'] = user.id;
     }
 
@@ -874,6 +1356,16 @@ class SupabaseItrRepository implements ItrRepository {
       await _client.from('evaluations').insert(evalData);
     }
 
+    final shouldMarkApprovedOrVerified =
+        currentItrStatus != 'rejected' &&
+        currentItrStatus != 'changes_requested' &&
+        currentItrStatus != 'verified';
+    final nextItrStatus =
+        (evaluation.isCertificateVerified && currentItrStatus == 'approved')
+        ? 'verified'
+        : 'approved';
+
+    final nowIso = DateTime.now().toIso8601String();
     try {
       await _client
           .from('itrs')
@@ -882,30 +1374,34 @@ class SupabaseItrRepository implements ItrRepository {
             'evaluation_grade': evaluation.grade,
             'certificate_status': evaluation.certificateStatus,
             'remarks': evaluation.remarks,
+            'reviewer_id': user.id,
             'reviewer_name': evaluation.evaluatorName,
-            'status': evaluation.isCertificateVerified
-                ? 'verified'
-                : 'approved',
+            'reviewed_at': nowIso,
+            if (shouldMarkApprovedOrVerified) 'status': nextItrStatus,
+            if (shouldMarkApprovedOrVerified) 'verified_at': nowIso,
+            'updated_at': nowIso,
           })
           .eq('id', evaluation.itrId);
-    } catch (_) {
-      try {
-        await _client
-            .from('itrs')
-            .update({
-              'remarks': evaluation.remarks,
-              'reviewer_name': evaluation.evaluatorName,
-              'status': evaluation.isCertificateVerified
-                  ? 'verified'
-                  : 'approved',
-            })
-            .eq('id', evaluation.itrId);
-      } catch (_) {}
+    } catch (e) {
+      if (!_isMissingColumnError(e)) rethrow;
+      await _client
+          .from('itrs')
+          .update({
+            'remarks': evaluation.remarks,
+            'reviewer_id': user.id,
+            'reviewer_name': evaluation.evaluatorName,
+            'reviewed_at': nowIso,
+            if (shouldMarkApprovedOrVerified) 'status': nextItrStatus,
+            if (shouldMarkApprovedOrVerified) 'verified_at': nowIso,
+            'updated_at': nowIso,
+          })
+          .eq('id', evaluation.itrId);
     }
   }
 
   @override
   Future<EvaluationModel?> getEvaluationByItrId(String itrId) async {
+    ItrValidator.requireUuid(itrId, 'ITR');
     try {
       final res = await _client
           .from('evaluations')
@@ -916,26 +1412,28 @@ class SupabaseItrRepository implements ItrRepository {
       if (res != null) {
         return EvaluationModel.fromMap(res);
       }
+    } catch (e) {
+      if (!_isMissingColumnError(e)) rethrow;
+    }
 
-      final itr = await _client
-          .from('itrs')
-          .select('internship_id')
-          .eq('id', itrId)
+    final itr = await _client
+        .from('itrs')
+        .select('internship_id')
+        .eq('id', itrId)
+        .maybeSingle();
+    final internshipId = itr?['internship_id']?.toString();
+    if (internshipId != null) {
+      final byInternship = await _client
+          .from('evaluations')
+          .select()
+          .eq('internship_id', internshipId)
+          .order('created_at', ascending: false)
+          .limit(1)
           .maybeSingle();
-      final internshipId = itr?['internship_id']?.toString();
-      if (internshipId != null) {
-        final byInternship = await _client
-            .from('evaluations')
-            .select()
-            .eq('internship_id', internshipId)
-            .order('created_at', ascending: false)
-            .limit(1)
-            .maybeSingle();
-        if (byInternship != null) {
-          return EvaluationModel.fromMap(byInternship);
-        }
+      if (byInternship != null) {
+        return EvaluationModel.fromMap(byInternship);
       }
-    } catch (_) {}
+    }
     return null;
   }
 
@@ -945,55 +1443,80 @@ class SupabaseItrRepository implements ItrRepository {
     required String status,
     String? certificateUrl,
   }) async {
-    final updates = <String, dynamic>{
-      'certificate_status': status,
-      'updated_at': DateTime.now().toIso8601String(),
+    ItrValidator.requireUuid(itrId, 'ITR');
+    final normalizedStatus = ItrValidator.normalizeStatus(status);
+    ItrValidator.validateCertificateStatus(
+      normalizedStatus,
+      certificateUrl: certificateUrl,
+    );
+
+    await _requireReviewerAuthority();
+
+    final itrRow = await _client
+        .from('itrs')
+        .select('id, internship_id')
+        .eq('id', itrId)
+        .maybeSingle();
+
+    if (itrRow == null) {
+      throw const ItrStateException('ITR record not found for certificate verification.');
+    }
+
+    final internshipId = itrRow['internship_id']?.toString();
+    final nowIso = DateTime.now().toIso8601String();
+    final coreUpdates = <String, dynamic>{
+      'updated_at': nowIso,
     };
-    if (certificateUrl != null) {
-      updates['certificate_url'] = certificateUrl;
+    if (certificateUrl != null && certificateUrl.trim().isNotEmpty) {
+      coreUpdates['certificate_url'] = certificateUrl.trim();
+    }
+    if (normalizedStatus == 'verified') {
+      coreUpdates['verified_at'] = nowIso;
+    }
+
+    await _client.from('itrs').update(coreUpdates).eq('id', itrId);
+
+    try {
+      await _client
+          .from('itrs')
+          .update({'certificate_status': normalizedStatus})
+          .eq('id', itrId);
+    } catch (e) {
+      if (!_isMissingColumnError(e)) rethrow;
     }
 
     try {
-      await _client.from('itrs').update(updates).eq('id', itrId);
-    } catch (_) {}
-
-    String? internshipId;
-    try {
-      final itrRow = await _client
-          .from('itrs')
-          .select('internship_id')
-          .eq('id', itrId)
-          .maybeSingle();
-      internshipId = itrRow?['internship_id']?.toString();
-    } catch (_) {}
-
-    try {
       final evalQuery = _client.from('evaluations').update({
-        'certificate_status': status,
-        'certificate_verified_at': status == 'verified'
-            ? DateTime.now().toIso8601String()
-            : null,
+        'certificate_status': normalizedStatus,
+        'certificate_verified_at':
+            normalizedStatus == 'verified' ? nowIso : null,
       });
       if (internshipId != null) {
         await evalQuery.eq('internship_id', internshipId);
       } else {
         await evalQuery.eq('itr_id', itrId);
       }
-    } catch (_) {}
+    } catch (e) {
+      if (!_isMissingColumnError(e)) rethrow;
+    }
 
     if (internshipId != null) {
       try {
         await _client
             .from('certificates')
             .update({
-              'status': status == 'verified' || status == 'approved'
-                  ? 'generated'
-                  : 'pending',
-              'file_path': ?certificateUrl,
-              'updated_at': DateTime.now().toIso8601String(),
+              'status':
+                  normalizedStatus == 'verified' || normalizedStatus == 'approved'
+                      ? 'generated'
+                      : 'pending',
+              if (certificateUrl != null && certificateUrl.trim().isNotEmpty)
+                'file_path': certificateUrl.trim(),
+              'updated_at': nowIso,
             })
             .eq('internship_id', internshipId);
-      } catch (_) {}
+      } catch (e) {
+        if (!_isMissingColumnError(e)) rethrow;
+      }
     }
   }
 }

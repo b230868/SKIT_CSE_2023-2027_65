@@ -92,23 +92,68 @@ export const createEvaluationSchema = z.object({
   certificate_status: z.enum(["pending", "verified", "rejected"]).default("pending"),
 });
 
-export const reviewItrSchema = z.object({
-  status: z.enum([
-    "draft",
-    "submitted",
-    "under_review",
-    "changes_requested",
-    "approved",
-    "rejected",
-  ]),
-  remarks: z.string().max(1000).optional(),
-  reviewer_name: z.string().max(150).optional(),
-  technical_score: z.number().min(0).max(25).optional(),
-  work_quality_score: z.number().min(0).max(25).optional(),
-  punctuality_score: z.number().min(0).max(25).optional(),
-  presentation_score: z.number().min(0).max(25).optional(),
-  certificate_status: z.enum(["pending", "verified", "rejected"]).optional(),
+export const createItrSchema = z.object({
+  internship_id: z.string().regex(UUID_REGEX, "Invalid internship_id UUID"),
+  project_title: z.string().trim().min(2).max(200).optional(),
+  content: z.string().max(10000).optional(),
+  work_done: z.string().max(10000).optional(),
 });
+
+export const submitItrSchema = z
+  .object({
+    content: z.string().max(10000).optional(),
+    workDone: z.string().max(10000).optional(),
+    technologiesUsed: z.string().max(1000).optional(),
+    keyLearnings: z.string().max(10000).optional(),
+    challengesFaced: z.string().max(10000).optional(),
+    projectZipPath: z.string().max(500).optional().nullable(),
+    presentationPath: z.string().max(500).optional().nullable(),
+    certificateUrl: z.string().max(500).optional().nullable(),
+  })
+  .refine(
+    (data) => {
+      const effective = (data.content || data.workDone || "").trim();
+      return effective.length >= 20;
+    },
+    {
+      message:
+        "Work done description is required and must be at least 20 characters long.",
+      path: ["content"],
+    }
+  );
+
+export const reviewItrSchema = z
+  .object({
+    status: z.enum([
+      "draft",
+      "submitted",
+      "under_review",
+      "changes_requested",
+      "approved",
+      "rejected",
+      "verified",
+    ]),
+    remarks: z.string().max(2000).optional(),
+    reviewer_name: z.string().max(150).optional(),
+    technical_score: z.number().min(0).max(25).optional(),
+    work_quality_score: z.number().min(0).max(25).optional(),
+    punctuality_score: z.number().min(0).max(25).optional(),
+    presentation_score: z.number().min(0).max(25).optional(),
+    certificate_status: z.enum(["pending", "verified", "rejected"]).optional(),
+  })
+  .refine(
+    (data) => {
+      if (data.status === "rejected" || data.status === "changes_requested") {
+        return Boolean(data.remarks && data.remarks.trim().length >= 3);
+      }
+      return true;
+    },
+    {
+      message:
+        "Reviewer remarks (minimum 3 characters) are required when rejecting or requesting changes.",
+      path: ["remarks"],
+    }
+  );
 
 export const erpSyncGradesSchema = z.object({
   batch_year: z.number().int().min(2000).max(2100).optional(),
