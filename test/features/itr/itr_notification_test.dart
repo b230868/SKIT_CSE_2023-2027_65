@@ -78,24 +78,6 @@ void main() {
 
           if (path.endsWith('/auth/v1/token')) {
             return _jsonResponse(request, {
-
-              'access_token': _fakeJwt('reviewer-user-1'),
-              'token_type': 'bearer',
-              'expires_in': 3600,
-              'refresh_token': 'reviewer-refresh-1',
-              'user': {
-                'id': 'reviewer-user-1',
-                'aud': 'authenticated',
-                'role': 'authenticated',
-                'email': 'reviewer1@example.com',
-              },
-            });
-          }
-
-          if (path.endsWith('/rest/v1/profiles')) {
-            return _jsonResponse(request, [
-              {'role': 'faculty', 'is_active': true},
-
               'access_token': _fakeJwt(facultyUuid),
               'token_type': 'bearer',
               'expires_in': 3600,
@@ -112,7 +94,6 @@ void main() {
           if (path.endsWith('/rest/v1/profiles') && request.method == 'GET') {
             return _jsonResponse(request, [
               {'role': 'faculty_mentor', 'is_active': true},
-
             ]);
           }
 
@@ -130,19 +111,11 @@ void main() {
             }
             return _jsonResponse(request, [
               {
-
-                'id': '00000000-0000-4000-8000-000000000123',
-
                 'id': itrUuid1,
-
                 'student_id': 'student-row-1',
                 'internship_id': internUuid1,
                 'project_title': 'Smart Campus Portal',
-
-                'status': 'approved',
-
                 'status': 'submitted',
-
               },
             ]);
           }
@@ -157,14 +130,7 @@ void main() {
 
           if (path.endsWith('/rest/v1/itrs') && request.method == 'PATCH') {
             return _jsonResponse(request, [
-
-              {
-                'id': '00000000-0000-4000-8000-000000000123',
-                'status': 'approved',
-              },
-
               {'id': itrUuid1, 'status': 'approved'},
-
             ]);
           }
 
@@ -192,21 +158,13 @@ void main() {
         addTearDown(client.dispose);
 
         await client.auth.signInWithPassword(
-
-          email: 'reviewer1@example.com',
-
           email: 'faculty@example.com',
-
           password: 'password123',
         );
 
         final repo = SupabaseItrRepository(client: client);
         await repo.reviewItr(
-
-          itrId: '00000000-0000-4000-8000-000000000123',
-
           itrId: itrUuid1,
-
           status: 'approved',
           remarks: 'Well structured report and deliverables verified.',
           reviewerName: 'Faculty Mentor',
@@ -234,24 +192,6 @@ void main() {
 
           if (path.endsWith('/auth/v1/token')) {
             return _jsonResponse(request, {
-
-              'access_token': _fakeJwt('reviewer-user-2'),
-              'token_type': 'bearer',
-              'expires_in': 3600,
-              'refresh_token': 'reviewer-refresh-2',
-              'user': {
-                'id': 'reviewer-user-2',
-                'aud': 'authenticated',
-                'role': 'authenticated',
-                'email': 'reviewer2@example.com',
-              },
-            });
-          }
-
-          if (path.endsWith('/rest/v1/profiles')) {
-            return _jsonResponse(request, [
-              {'role': 'faculty', 'is_active': true},
-
               'access_token': _fakeJwt(facultyUuid),
               'token_type': 'bearer',
               'expires_in': 3600,
@@ -268,7 +208,6 @@ void main() {
           if (path.endsWith('/rest/v1/profiles') && request.method == 'GET') {
             return _jsonResponse(request, [
               {'role': 'faculty_mentor', 'is_active': true},
-
             ]);
           }
 
@@ -286,19 +225,11 @@ void main() {
             }
             return _jsonResponse(request, [
               {
-
-                'id': '00000000-0000-4000-8000-000000000456',
-
                 'id': itrUuid2,
-
                 'student_id': 'student-row-2',
                 'internship_id': internUuid2,
                 'project_title': null,
-
-                'status': 'rejected',
-
                 'status': 'submitted',
-
               },
             ]);
           }
@@ -324,14 +255,7 @@ void main() {
 
           if (path.endsWith('/rest/v1/itrs') && request.method == 'PATCH') {
             return _jsonResponse(request, [
-
-              {
-                'id': '00000000-0000-4000-8000-000000000456',
-                'status': 'rejected',
-              },
-
               {'id': itrUuid2, 'status': 'rejected'},
-
             ]);
           }
 
@@ -379,21 +303,13 @@ void main() {
         addTearDown(client.dispose);
 
         await client.auth.signInWithPassword(
-
-          email: 'reviewer2@example.com',
-
           email: 'faculty@example.com',
-
           password: 'password123',
         );
 
         final repo = SupabaseItrRepository(client: client);
         await repo.reviewItr(
-
-          itrId: '00000000-0000-4000-8000-000000000456',
-
           itrId: itrUuid2,
-
           status: 'rejected',
           remarks: 'Missing faculty signature on the report.',
           reviewerName: 'Faculty Mentor',
