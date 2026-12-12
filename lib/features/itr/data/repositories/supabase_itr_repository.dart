@@ -630,17 +630,7 @@ class SupabaseItrRepository implements ItrRepository {
 
     final user = await _requireReviewerAuthority();
 
-    final itrRow = await _findItrRow(id);
-    final targetId = itrRow != null ? itrRow['id'].toString() : id;
-
-
-    final itrRow = await _client
-        .from('itrs')
-        .select(
-          'id, student_id, internship_id, project_title, remarks, status, internships(internship_title, title, company_name)',
-        )
-        .or('id.eq.$id,internship_id.eq.$id')
-        .maybeSingle();
+    final itrRow = await _fetchItrRowForUpdate(id);
 
     if (itrRow == null) {
       throw const ItrStateException('ITR record not found.');
@@ -678,16 +668,32 @@ class SupabaseItrRepository implements ItrRepository {
 
     await _notifyItrStatusChange(
       itrOrInternshipId: id,
-      status: status,
-      remarks: itrRow?['remarks']?.toString(),
+      status: normalizedStatus,
+      remarks: itrRow['remarks']?.toString(),
       knownItrRow: itrRow,
     );
   }
 
+  Future<Map<String, dynamic>?> _fetchItrRowForUpdate(String id) async {
+    try {
+      final row = await _client
+          .from('itrs')
+          .select(
+            'id, student_id, internship_id, project_title, remarks, status, internships(internship_title, title, company_name)',
+          )
+          .or('id.eq.$id,internship_id.eq.$id')
+          .maybeSingle();
+      if (row != null) return Map<String, dynamic>.from(row);
+    } catch (_) {
+      // Fall back to safe column projection without internships.internship_title
+    }
+    return _findItrRow(id);
+  }
+
   Future<Map<String, dynamic>?> _findItrRow(String itrOrInternshipId) async {
     for (final cols in const [
-      'id, student_id, internship_id, project_title, remarks',
-      'id, student_id, internship_id',
+      'id, student_id, internship_id, project_title, remarks, status',
+      'id, student_id, internship_id, status',
     ]) {
       try {
         final byId = await _client
@@ -721,55 +727,6 @@ class SupabaseItrRepository implements ItrRepository {
     Map<String, dynamic>? knownItrRow,
   }) async {
     try {
-
-      final prevStatus = itrRow['status']?.toString().trim().toLowerCase();
-      final statusChanged = prevStatus != normalizedStatus;
-      final isApproved =
-          normalizedStatus == 'approved' || normalizedStatus == 'verified';
-      final isRejected = normalizedStatus == 'rejected';
-      // Live DB trigger `on_itr_status_changed` automatically handles transitions
-      // into approved, verified, rejected, or changes_requested.
-      final handledByDbTrigger =
-          statusChanged &&
-          (normalizedStatus == 'approved' ||
-              normalizedStatus == 'verified' ||
-              normalizedStatus == 'rejected' ||
-              normalizedStatus == 'changes_requested');
-      if (!handledByDbTrigger && (isApproved || isRejected)) {
-        final studentId = itrRow['student_id']?.toString();
-        final internshipId = itrRow['internship_id']?.toString();
-        final intern = itrRow['internships'] is Map
-            ? Map<String, dynamic>.from(itrRow['internships'] as Map)
-            : null;
-        final title =
-            itrRow['project_title']?.toString().trim().isNotEmpty == true
-            ? itrRow['project_title'].toString().trim()
-            : (intern?['internship_title']?.toString() ??
-                  intern?['title']?.toString() ??
-                  'Industrial Training Report');
-        final rem = itrRow['remarks']?.toString();
-
-        if (studentId != null) {
-          final studentUserRow = await _client
-              .from('students')
-              .select('user_id')
-              .eq('id', studentId)
-              .maybeSingle();
-          final recipientUserId =
-              studentUserRow?['user_id']?.toString() ?? studentId;
-          final notifTitle = isApproved ? 'ITR Approved' : 'ITR Rejected';
-          final notifBody = isApproved
-              ? 'Your Industrial Training Report (ITR) for $title has been approved by your Faculty Mentor.'
-              : 'Your Industrial Training Report (ITR) for $title was rejected by your Faculty Mentor.${rem != null && rem.trim().isNotEmpty ? ' Remarks: $rem' : ''}';
-
-          await NotificationService.notifyStudent(
-            studentId: recipientUserId,
-            title: notifTitle,
-            body: notifBody,
-            type: 'document',
-            internshipId: internshipId,
-          );
-
       final normalized = status.toLowerCase().trim();
       final isApproved = normalized == 'approved' || normalized == 'verified';
       final isRejected = normalized == 'rejected';
@@ -1142,13 +1099,7 @@ class SupabaseItrRepository implements ItrRepository {
 
     final user = await _requireReviewerAuthority();
 
-    final itrRow = await _client
-        .from('itrs')
-        .select(
-          'id, student_id, internship_id, project_title, status, internships(internship_title, title, company_name)',
-        )
-        .or('id.eq.$itrId,internship_id.eq.$itrId')
-        .maybeSingle();
+    final itrRow = await _fetchItrRowForUpdate(itrId);
 
     if (itrRow == null) {
       throw const ItrStateException('ITR record not found for review.');
@@ -1227,10 +1178,6 @@ class SupabaseItrRepository implements ItrRepository {
           .select('id')
           .maybeSingle();
 
-    final itrRow = await _findItrRow(itrId);
-    final targetId = itrRow != null ? itrRow['id'].toString() : itrId;
-
-
       if (updatedRow == null) {
         throw const ItrStateException(
           'ITR was modified concurrently before review completed; please refresh and retry.',
@@ -1238,72 +1185,13 @@ class SupabaseItrRepository implements ItrRepository {
       }
     }
 
-
-    // Notify student about approval/rejection/changes requested on their ITR
-    try {
-      final prevStatus = itrRow['status']?.toString().trim().toLowerCase();
-      final statusChanged = prevStatus != normalizedStatus;
-      final isApproved =
-          normalizedStatus == 'approved' || normalizedStatus == 'verified';
-      final isRejected = normalizedStatus == 'rejected';
-      final isChanges = normalizedStatus == 'changes_requested';
-      final handledByDbTrigger =
-          statusChanged &&
-          (normalizedStatus == 'approved' ||
-              normalizedStatus == 'verified' ||
-              normalizedStatus == 'rejected' ||
-              normalizedStatus == 'changes_requested');
-      if (!handledByDbTrigger && (isApproved || isRejected || isChanges)) {
-        final studentId = itrRow['student_id']?.toString();
-        final internshipId = itrRow['internship_id']?.toString();
-        final intern = itrRow['internships'] is Map
-            ? Map<String, dynamic>.from(itrRow['internships'] as Map)
-            : null;
-        final title =
-            itrRow['project_title']?.toString().trim().isNotEmpty == true
-            ? itrRow['project_title'].toString().trim()
-            : (intern?['internship_title']?.toString() ??
-                  intern?['title']?.toString() ??
-                  'Industrial Training Report');
-
-        if (studentId != null) {
-          final studentUserRow = await _client
-              .from('students')
-              .select('user_id')
-              .eq('id', studentId)
-              .maybeSingle();
-          final recipientUserId =
-              studentUserRow?['user_id']?.toString() ?? studentId;
-          final notifTitle = isApproved
-              ? 'ITR Approved'
-              : isRejected
-                  ? 'ITR Rejected'
-                  : 'ITR Changes Requested';
-          final notifBody = isApproved
-              ? 'Your Industrial Training Report (ITR) for $title has been approved.'
-              : isRejected
-                  ? 'Your Industrial Training Report (ITR) for $title was rejected.${remarks.trim().isNotEmpty ? ' Remarks: ${remarks.trim()}' : ''}'
-                  : 'Changes were requested for your Industrial Training Report (ITR) for $title.${remarks.trim().isNotEmpty ? ' Feedback: ${remarks.trim()}' : ''}';
-
-          await NotificationService.notifyStudent(
-            studentId: recipientUserId,
-            title: notifTitle,
-            body: notifBody,
-            type: 'document',
-            internshipId: internshipId,
-          );
-        }
-      }
-    } catch (_) {}
-
     // Notify student about approval/rejection/changes requested of their ITR
     await _notifyItrStatusChange(
       itrOrInternshipId: itrId,
-      status: status,
+      status: normalizedStatus,
       remarks: remarks,
       knownItrRow: itrRow,
     );
-
   }
 
   @override
