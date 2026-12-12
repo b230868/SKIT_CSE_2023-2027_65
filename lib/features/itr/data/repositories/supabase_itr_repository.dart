@@ -628,6 +628,7 @@ class SupabaseItrRepository implements ItrRepository {
     }
 
     final user = await _requireReviewerAuthority();
+
     final itrRow = await _client
         .from('itrs')
         .select(
@@ -635,6 +636,10 @@ class SupabaseItrRepository implements ItrRepository {
         )
         .or('id.eq.$id,internship_id.eq.$id')
         .maybeSingle();
+
+
+    final itrRow = await _fetchItrRowForUpdate(id);
+
 
     if (itrRow == null) {
       throw const ItrStateException('ITR record not found.');
@@ -672,16 +677,36 @@ class SupabaseItrRepository implements ItrRepository {
 
     await _notifyItrStatusChange(
       itrOrInternshipId: id,
+
       status: status,
+
+      status: normalizedStatus,
+
       remarks: itrRow['remarks']?.toString(),
       knownItrRow: itrRow,
     );
   }
 
+  Future<Map<String, dynamic>?> _fetchItrRowForUpdate(String id) async {
+    try {
+      final row = await _client
+          .from('itrs')
+          .select(
+            'id, student_id, internship_id, project_title, remarks, status, internships(internship_title, title, company_name)',
+          )
+          .or('id.eq.$id,internship_id.eq.$id')
+          .maybeSingle();
+      if (row != null) return Map<String, dynamic>.from(row);
+    } catch (_) {
+      // Fall back to safe column projection without internships.internship_title
+    }
+    return _findItrRow(id);
+  }
+
   Future<Map<String, dynamic>?> _findItrRow(String itrOrInternshipId) async {
     for (final cols in const [
-      'id, student_id, internship_id, project_title, remarks',
-      'id, student_id, internship_id',
+      'id, student_id, internship_id, project_title, remarks, status',
+      'id, student_id, internship_id, status',
     ]) {
       try {
         final byId = await _client
@@ -1097,6 +1122,7 @@ class SupabaseItrRepository implements ItrRepository {
 
     final user = await _requireReviewerAuthority();
 
+
     final itrRow = await _client
         .from('itrs')
         .select(
@@ -1104,6 +1130,9 @@ class SupabaseItrRepository implements ItrRepository {
         )
         .or('id.eq.$itrId,internship_id.eq.$itrId')
         .maybeSingle();
+
+    final itrRow = await _fetchItrRowForUpdate(itrId);
+
 
     if (itrRow == null) {
       throw const ItrStateException('ITR record not found for review.');
@@ -1188,9 +1217,12 @@ class SupabaseItrRepository implements ItrRepository {
       }
     }
 
+
+    // Notify student about approval/rejection/changes requested of their ITR
+
     await _notifyItrStatusChange(
       itrOrInternshipId: itrId,
-      status: status,
+      status: normalizedStatus,
       remarks: remarks,
       knownItrRow: itrRow,
     );
