@@ -68,20 +68,45 @@ void main() {
 
           final path = request.url.path;
 
+          if (path.endsWith('/auth/v1/token')) {
+            return _jsonResponse(request, {
+              'access_token': _fakeJwt('reviewer-user-1'),
+              'token_type': 'bearer',
+              'expires_in': 3600,
+              'refresh_token': 'reviewer-refresh-1',
+              'user': {
+                'id': 'reviewer-user-1',
+                'aud': 'authenticated',
+                'role': 'authenticated',
+                'email': 'reviewer1@example.com',
+              },
+            });
+          }
+
+          if (path.endsWith('/rest/v1/profiles')) {
+            return _jsonResponse(request, [
+              {'role': 'faculty', 'is_active': true},
+            ]);
+          }
+
           if (path.endsWith('/rest/v1/itrs') && request.method == 'GET') {
             return _jsonResponse(request, [
               {
-                'id': 'itr-123',
+                'id': '00000000-0000-4000-8000-000000000123',
                 'student_id': 'student-row-1',
                 'internship_id': 'intern-99',
                 'project_title': 'Smart Campus Portal',
+                'status': 'approved',
               },
             ]);
           }
 
           if (path.endsWith('/rest/v1/itrs') && request.method == 'PATCH') {
             return _jsonResponse(request, [
-              {'id': 'itr-123', 'status': 'approved'},
+              {
+                'id': '00000000-0000-4000-8000-000000000123',
+                'status': 'approved',
+              },
             ]);
           }
 
@@ -101,13 +126,21 @@ void main() {
         final client = SupabaseClient(
           'https://example.supabase.co',
           'anon-key',
+          authOptions: const AuthClientOptions(
+            authFlowType: AuthFlowType.implicit,
+          ),
           httpClient: mockHttp,
         );
         addTearDown(client.dispose);
 
+        await client.auth.signInWithPassword(
+          email: 'reviewer1@example.com',
+          password: 'password123',
+        );
+
         final repo = SupabaseItrRepository(client: client);
         await repo.reviewItr(
-          itrId: 'itr-123',
+          itrId: '00000000-0000-4000-8000-000000000123',
           status: 'approved',
           remarks: 'Well structured report.',
           reviewerName: 'Faculty Mentor',
@@ -142,13 +175,35 @@ void main() {
         final mockHttp = MockClient((request) async {
           final path = request.url.path;
 
+          if (path.endsWith('/auth/v1/token')) {
+            return _jsonResponse(request, {
+              'access_token': _fakeJwt('reviewer-user-2'),
+              'token_type': 'bearer',
+              'expires_in': 3600,
+              'refresh_token': 'reviewer-refresh-2',
+              'user': {
+                'id': 'reviewer-user-2',
+                'aud': 'authenticated',
+                'role': 'authenticated',
+                'email': 'reviewer2@example.com',
+              },
+            });
+          }
+
+          if (path.endsWith('/rest/v1/profiles')) {
+            return _jsonResponse(request, [
+              {'role': 'faculty', 'is_active': true},
+            ]);
+          }
+
           if (path.endsWith('/rest/v1/itrs') && request.method == 'GET') {
             return _jsonResponse(request, [
               {
-                'id': 'itr-456',
+                'id': '00000000-0000-4000-8000-000000000456',
                 'student_id': 'student-row-2',
                 'internship_id': 'intern-22',
                 'project_title': null,
+                'status': 'rejected',
               },
             ]);
           }
@@ -166,7 +221,10 @@ void main() {
 
           if (path.endsWith('/rest/v1/itrs') && request.method == 'PATCH') {
             return _jsonResponse(request, [
-              {'id': 'itr-456', 'status': 'rejected'},
+              {
+                'id': '00000000-0000-4000-8000-000000000456',
+                'status': 'rejected',
+              },
             ]);
           }
 
@@ -207,13 +265,21 @@ void main() {
         final client = SupabaseClient(
           'https://example.supabase.co',
           'anon-key',
+          authOptions: const AuthClientOptions(
+            authFlowType: AuthFlowType.implicit,
+          ),
           httpClient: mockHttp,
         );
         addTearDown(client.dispose);
 
+        await client.auth.signInWithPassword(
+          email: 'reviewer2@example.com',
+          password: 'password123',
+        );
+
         final repo = SupabaseItrRepository(client: client);
         await repo.reviewItr(
-          itrId: 'itr-456',
+          itrId: '00000000-0000-4000-8000-000000000456',
           status: 'rejected',
           remarks: 'Missing faculty signature.',
           reviewerName: 'Faculty Mentor',
