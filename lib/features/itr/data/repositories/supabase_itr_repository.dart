@@ -621,7 +621,6 @@ class SupabaseItrRepository implements ItrRepository {
 
   @override
   Future<void> updateItrStatus(String id, String status) async {
-
     ItrValidator.requireUuid(id, 'ITR');
     final normalizedStatus = ItrValidator.normalizeStatus(status);
     if (!ItrValidator.allStatuses.contains(normalizedStatus)) {
@@ -630,7 +629,17 @@ class SupabaseItrRepository implements ItrRepository {
 
     final user = await _requireReviewerAuthority();
 
+    final itrRow = await _client
+        .from('itrs')
+        .select(
+          'id, student_id, internship_id, project_title, remarks, status',
+        )
+        .or('id.eq.$id,internship_id.eq.$id')
+        .maybeSingle();
+
+
     final itrRow = await _fetchItrRowForUpdate(id);
+
 
     if (itrRow == null) {
       throw const ItrStateException('ITR record not found.');
@@ -668,7 +677,11 @@ class SupabaseItrRepository implements ItrRepository {
 
     await _notifyItrStatusChange(
       itrOrInternshipId: id,
+
+      status: status,
+
       status: normalizedStatus,
+
       remarks: itrRow['remarks']?.toString(),
       knownItrRow: itrRow,
     );
@@ -734,6 +747,17 @@ class SupabaseItrRepository implements ItrRepository {
       if (!isApproved && !isRejected && !isChangesRequested) return;
 
       final itrRow = knownItrRow ?? await _findItrRow(itrOrInternshipId);
+      final previousStatus = itrRow?['status']?.toString().trim().toLowerCase();
+      final statusChanged =
+          previousStatus != null && previousStatus != normalized;
+      final handledByDbTrigger =
+          statusChanged &&
+          (normalized == 'approved' ||
+              normalized == 'verified' ||
+              normalized == 'rejected' ||
+              normalized == 'changes_requested');
+      if (handledByDbTrigger) return;
+
       String? studentId = itrRow?['student_id']?.toString();
       String? internshipId = itrRow?['internship_id']?.toString();
       String? title = itrRow?['project_title']?.toString();
@@ -755,7 +779,6 @@ class SupabaseItrRepository implements ItrRepository {
           if ((title == null || title.trim().isEmpty) && rawTitle != null) {
             title = rawTitle.toString();
           }
-
         }
       } catch (_) {}
 
@@ -1099,7 +1122,17 @@ class SupabaseItrRepository implements ItrRepository {
 
     final user = await _requireReviewerAuthority();
 
+
+    final itrRow = await _client
+        .from('itrs')
+        .select(
+          'id, student_id, internship_id, project_title, status',
+        )
+        .or('id.eq.$itrId,internship_id.eq.$itrId')
+        .maybeSingle();
+
     final itrRow = await _fetchItrRowForUpdate(itrId);
+
 
     if (itrRow == null) {
       throw const ItrStateException('ITR record not found for review.');
@@ -1153,7 +1186,6 @@ class SupabaseItrRepository implements ItrRepository {
       }
     }
 
-
     if (!usedAtomicRpc) {
       final nowIso = DateTime.now().toIso8601String();
       final updates = <String, dynamic>{
@@ -1185,7 +1217,9 @@ class SupabaseItrRepository implements ItrRepository {
       }
     }
 
+
     // Notify student about approval/rejection/changes requested of their ITR
+
     await _notifyItrStatusChange(
       itrOrInternshipId: itrId,
       status: normalizedStatus,
