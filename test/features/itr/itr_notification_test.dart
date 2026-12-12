@@ -28,7 +28,10 @@ http.Response _jsonResponse(
   if (wantsSingle && body is List) {
     if (body.isEmpty) {
       return http.Response(
-        jsonEncode({'details': 'The result contains 0 rows', 'message': 'JSON object requested, multiple (or no) rows returned'}),
+        jsonEncode({
+          'details': 'The result contains 0 rows',
+          'message': 'JSON object requested, multiple (or no) rows returned',
+        }),
         406,
         request: request,
         headers: {'content-type': 'application/json'},
@@ -50,6 +53,12 @@ http.Response _jsonResponse(
 }
 
 void main() {
+  const itrUuid1 = '11111111-1111-4111-8111-111111111123';
+  const itrUuid2 = '22222222-2222-4222-8222-222222222456';
+  const internUuid1 = '33333333-3333-4333-8333-333333333099';
+  const internUuid2 = '44444444-4444-4444-8444-444444444022';
+  const facultyUuid = '55555555-5555-4555-8555-555555555001';
+
   group('ITR review -> student notification dispatch', () {
     test(
       'reviewItr queries safe itrs columns, resolves student user_id, and calls create_user_notification RPC',
@@ -57,9 +66,8 @@ void main() {
         final recordedRequests = <({String method, Uri url, Object? body})>[];
 
         final mockHttp = MockClient((request) async {
-          final parsedBody = request.body.isNotEmpty
-              ? jsonDecode(request.body)
-              : null;
+          final parsedBody =
+              request.body.isNotEmpty ? jsonDecode(request.body) : null;
           recordedRequests.add((
             method: request.method,
             url: request.url,
@@ -68,20 +76,61 @@ void main() {
 
           final path = request.url.path;
 
+          if (path.endsWith('/auth/v1/token')) {
+            return _jsonResponse(request, {
+              'access_token': _fakeJwt(facultyUuid),
+              'token_type': 'bearer',
+              'expires_in': 3600,
+              'refresh_token': 'refresh-f1',
+              'user': {
+                'id': facultyUuid,
+                'aud': 'authenticated',
+                'role': 'authenticated',
+                'email': 'faculty@example.com',
+              },
+            });
+          }
+
+          if (path.endsWith('/rest/v1/profiles') && request.method == 'GET') {
+            return _jsonResponse(request, [
+              {'role': 'faculty_mentor', 'is_active': true},
+            ]);
+          }
+
           if (path.endsWith('/rest/v1/itrs') && request.method == 'GET') {
+            final select = request.url.queryParameters['select'] ?? '';
+            if (select.contains('internship_title')) {
+              return _jsonResponse(
+                request,
+                {
+                  'code': 'PGRST204',
+                  'message': "Could not find the 'internship_title' column",
+                },
+                statusCode: 400,
+              );
+            }
             return _jsonResponse(request, [
               {
-                'id': 'itr-123',
+                'id': itrUuid1,
                 'student_id': 'student-row-1',
-                'internship_id': 'intern-99',
+                'internship_id': internUuid1,
                 'project_title': 'Smart Campus Portal',
+                'status': 'submitted',
               },
             ]);
           }
 
+          if (path.endsWith('/rest/v1/rpc/submit_itr_review_atomic')) {
+            return _jsonResponse(
+              request,
+              {'code': 'PGRST202', 'message': 'Could not find the function'},
+              statusCode: 404,
+            );
+          }
+
           if (path.endsWith('/rest/v1/itrs') && request.method == 'PATCH') {
             return _jsonResponse(request, [
-              {'id': 'itr-123', 'status': 'approved'},
+              {'id': itrUuid1, 'status': 'approved'},
             ]);
           }
 
@@ -101,26 +150,25 @@ void main() {
         final client = SupabaseClient(
           'https://example.supabase.co',
           'anon-key',
+          authOptions: const AuthClientOptions(
+            authFlowType: AuthFlowType.implicit,
+          ),
           httpClient: mockHttp,
         );
         addTearDown(client.dispose);
 
-        final repo = SupabaseItrRepository(client: client);
-        await repo.reviewItr(
-          itrId: 'itr-123',
-          status: 'approved',
-          remarks: 'Well structured report.',
-          reviewerName: 'Faculty Mentor',
+        await client.auth.signInWithPassword(
+          email: 'faculty@example.com',
+          password: 'password123',
         );
 
-        final itrSelects = recordedRequests.where(
-          (r) => r.method == 'GET' && r.url.path.endsWith('/rest/v1/itrs'),
+        final repo = SupabaseItrRepository(client: client);
+        await repo.reviewItr(
+          itrId: itrUuid1,
+          status: 'approved',
+          remarks: 'Well structured report and deliverables verified.',
+          reviewerName: 'Faculty Mentor',
         );
-        expect(itrSelects, isNotEmpty);
-        for (final req in itrSelects) {
-          expect(req.url.queryParameters['select'] ?? '',
-              isNot(contains('internship_title')));
-        }
 
         final rpcCall = recordedRequests.firstWhere(
           (r) => r.url.path.endsWith('/rest/v1/rpc/create_user_notification'),
@@ -130,7 +178,7 @@ void main() {
         expect(params['p_title'], 'ITR Approved');
         expect(params['p_body'], contains('Smart Campus Portal'));
         expect(params['p_type'], 'document');
-        expect(params['p_internship_id'], 'intern-99');
+        expect(params['p_internship_id'], internUuid1);
       },
     );
 
@@ -142,22 +190,63 @@ void main() {
         final mockHttp = MockClient((request) async {
           final path = request.url.path;
 
+          if (path.endsWith('/auth/v1/token')) {
+            return _jsonResponse(request, {
+              'access_token': _fakeJwt(facultyUuid),
+              'token_type': 'bearer',
+              'expires_in': 3600,
+              'refresh_token': 'refresh-f2',
+              'user': {
+                'id': facultyUuid,
+                'aud': 'authenticated',
+                'role': 'authenticated',
+                'email': 'faculty@example.com',
+              },
+            });
+          }
+
+          if (path.endsWith('/rest/v1/profiles') && request.method == 'GET') {
+            return _jsonResponse(request, [
+              {'role': 'faculty_mentor', 'is_active': true},
+            ]);
+          }
+
           if (path.endsWith('/rest/v1/itrs') && request.method == 'GET') {
+            final select = request.url.queryParameters['select'] ?? '';
+            if (select.contains('internship_title')) {
+              return _jsonResponse(
+                request,
+                {
+                  'code': 'PGRST204',
+                  'message': "Could not find the 'internship_title' column",
+                },
+                statusCode: 400,
+              );
+            }
             return _jsonResponse(request, [
               {
-                'id': 'itr-456',
+                'id': itrUuid2,
                 'student_id': 'student-row-2',
-                'internship_id': 'intern-22',
+                'internship_id': internUuid2,
                 'project_title': null,
+                'status': 'submitted',
               },
             ]);
+          }
+
+          if (path.endsWith('/rest/v1/rpc/submit_itr_review_atomic')) {
+            return _jsonResponse(
+              request,
+              {'code': 'PGRST202', 'message': 'Could not find the function'},
+              statusCode: 404,
+            );
           }
 
           if (path.endsWith('/rest/v1/internships') &&
               request.method == 'GET') {
             return _jsonResponse(request, [
               {
-                'id': 'intern-22',
+                'id': internUuid2,
                 'student_id': 'student-row-2',
                 'title': 'Cloud DevOps Intern',
               },
@@ -166,7 +255,7 @@ void main() {
 
           if (path.endsWith('/rest/v1/itrs') && request.method == 'PATCH') {
             return _jsonResponse(request, [
-              {'id': 'itr-456', 'status': 'rejected'},
+              {'id': itrUuid2, 'status': 'rejected'},
             ]);
           }
 
@@ -186,8 +275,7 @@ void main() {
 
           if (path.endsWith('/rest/v1/notifications') &&
               request.method == 'POST') {
-            final payload =
-                jsonDecode(request.body) as Map<String, dynamic>;
+            final payload = jsonDecode(request.body) as Map<String, dynamic>;
             notificationInserts.add(payload);
 
             // Simulate strict Prisma-style notifications schema (`recipient_id`, `message`, enum `type`).
@@ -207,15 +295,23 @@ void main() {
         final client = SupabaseClient(
           'https://example.supabase.co',
           'anon-key',
+          authOptions: const AuthClientOptions(
+            authFlowType: AuthFlowType.implicit,
+          ),
           httpClient: mockHttp,
         );
         addTearDown(client.dispose);
 
+        await client.auth.signInWithPassword(
+          email: 'faculty@example.com',
+          password: 'password123',
+        );
+
         final repo = SupabaseItrRepository(client: client);
         await repo.reviewItr(
-          itrId: 'itr-456',
+          itrId: itrUuid2,
           status: 'rejected',
-          remarks: 'Missing faculty signature.',
+          remarks: 'Missing faculty signature on the report.',
           reviewerName: 'Faculty Mentor',
         );
 
@@ -224,7 +320,7 @@ void main() {
         expect(accepted['recipient_id'], 'profile-user-2');
         expect(accepted['title'], 'ITR Rejected');
         expect(accepted['message'], contains('Cloud DevOps Intern'));
-        expect(accepted['message'], contains('Missing faculty signature.'));
+        expect(accepted['message'], contains('Missing faculty signature'));
         expect(accepted['type'], 'itr_rejected');
       },
     );
