@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../../core/auth/auth_service.dart';
 import '../../core/widgets/sync_status_banner.dart';
+import '../../features/faculty_tp/presentation/screens/student_detail_screen.dart';
 import '../../features/internship/presentation/internship_detail_screen.dart';
 import '../../features/placement/presentation/screens/placement_notice_detail_screen.dart';
 import '../../features/placement/presentation/screens/student_placements_hub_screen.dart';
@@ -114,9 +116,26 @@ class _NotificationScreenState extends State<NotificationScreen> {
       final app = await _svc.applicationFor(appId);
       if (!mounted) return;
       if (app == null) return _toast('That application is no longer available.');
+
+      UserProfile? profile;
+      try {
+        profile = await AuthService().getCurrentUserProfile();
+      } catch (_) {}
+      if (!mounted) return;
+
+      final isStaff =
+          profile?.role == AppRole.facultyMentor ||
+          profile?.role == AppRole.tpOfficer ||
+          profile?.role == AppRole.admin;
+
       await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => StudentApplicationDetailScreen(application: app),
+          builder: (_) => isStaff
+              ? StudentDetailScreen(
+                  studentId: app.internship.studentId,
+                  internshipId: app.internship.id,
+                )
+              : StudentApplicationDetailScreen(application: app),
         ),
       );
     } catch (_) {

@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../core/network/network_errors.dart';
 import '../../../core/storage/cache_service.dart';
 import '../../../core/utils.dart';
+import '../../../services/notification_service.dart';
 import '../models/internship.dart';
 
 class InternshipService {
@@ -271,17 +272,37 @@ class InternshipService {
         payload['description'] = description.trim();
       }
 
+      String? insertedId;
       try {
-        await _c.from('internships').insert(payload);
+        final inserted =
+            await _c.from('internships').insert(payload).select('id').maybeSingle();
+        insertedId = inserted?['id']?.toString();
       } catch (err) {
         // If foreign key constraint requires students(id) rather than profiles(id), retry
         if (resolvedStudentTableId != null && resolvedStudentTableId != targetStudentId) {
           payload['student_id'] = resolvedStudentTableId;
-          await _c.from('internships').insert(payload);
+          final inserted =
+              await _c.from('internships').insert(payload).select('id').maybeSingle();
+          insertedId = inserted?['id']?.toString();
         } else {
           rethrow;
         }
       }
+
+      try {
+        final meta = user.userMetadata ?? {};
+        final studentName =
+            (meta['full_name'] ?? meta['name'])?.toString().trim();
+        await NotificationService.notifyFacultyForInternship(
+          studentId: user.id,
+          companyName: companyName,
+          title: title,
+          internshipId: insertedId,
+          studentName: studentName,
+          client: _c,
+        );
+      } catch (_) {}
+
       await _invalidateInternshipCache();
       return;
     }
