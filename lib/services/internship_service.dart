@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/internship_model.dart';
+import 'notification_service.dart';
 
 class InternshipService {
   final SupabaseClient _client = Supabase.instance.client;
@@ -48,7 +49,17 @@ class InternshipService {
         .insert(internship.toMap())
         .select()
         .single();
-    return Internship.fromMap(response);
+    final created = Internship.fromMap(response);
+    try {
+      await NotificationService.notifyFacultyForInternship(
+        studentId: internship.studentId,
+        companyName: created.companyName,
+        title: created.role,
+        internshipId: created.id,
+        client: _client,
+      );
+    } catch (_) {}
+    return created;
   }
 
   // Get all internships for a specific student

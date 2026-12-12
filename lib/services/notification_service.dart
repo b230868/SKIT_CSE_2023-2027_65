@@ -243,9 +243,9 @@ class NotificationService implements NotificationDataSource {
     return 'system';
   }
 
-  /// Dispatches a notification to a student across cloud database and local cache
-  static Future<void> notifyStudent({
-    required String studentId,
+  /// Dispatches a notification to a specific user (resolved to profiles.id)
+  static Future<void> notifyUser({
+    required String userId,
     required String title,
     required String body,
     String type = 'document',
@@ -262,7 +262,7 @@ class NotificationService implements NotificationDataSource {
     }
 
     final targetUserId =
-        db != null ? await _resolveProfileUserId(db, studentId) : studentId;
+        db != null ? await _resolveProfileUserId(db, userId) : userId;
 
     if (db == null || db.auth.currentUser?.id == targetUserId) {
       final notif = AppNotification(
@@ -341,6 +341,112 @@ class NotificationService implements NotificationDataSource {
     }
 
     emitUpdate();
+  }
+
+  /// Dispatches a notification to a student across cloud database and local cache
+  static Future<void> notifyStudent({
+    required String studentId,
+    required String title,
+    required String body,
+    String type = 'document',
+    String? internshipId,
+    SupabaseClient? client,
+  }) =>
+      notifyUser(
+        userId: studentId,
+        title: title,
+        body: body,
+        type: type,
+        internshipId: internshipId,
+        client: client,
+      );
+
+  /// Notifies faculty mentors when a student applies for an internship.
+  /// Prefers the idempotent `notify_faculty_on_new_internship` SECURITY DEFINER
+  /// RPC (so student RLS never hides faculty profiles), with client fallback.
+  static Future<void> notifyFacultyForInternship({
+    required String studentId,
+    required String companyName,
+    required String title,
+    String? internshipId,
+    String? studentName,
+    SupabaseClient? client,
+  }) async {
+    SupabaseClient? db = client;
+    if (db == null) {
+      try {
+        db = Supabase.instance.client;
+      } catch (_) {
+        db = null;
+      }
+    }
+    if (db == null) return;
+
+    try {
+      await db.rpc(
+        'notify_faculty_on_new_internship',
+        params: {
+          'p_internship_id': internshipId,
+          'p_student_id': studentId,
+          'p_title': title.trim(),
+          'p_company_name': companyName.trim(),
+        },
+      );
+      emitUpdate();
+      return;
+    } catch (_) {}
+
+    // Fallback when RPC is not deployed yet: find assigned mentors or faculty profiles.
+    final facultyIds = <String>{};
+    try {
+      final assigned = await db
+          .from('faculty_mentor_assignments')
+          .select('mentor_id')
+          .eq('student_id', studentId);
+      for (final r in assigned as List) {
+        final mid = (r as Map)['mentor_id']?.toString();
+        if (mid != null && mid.isNotEmpty) facultyIds.add(mid);
+      }
+    } catch (_) {}
+
+    if (facultyIds.isEmpty) {
+      try {
+        final facultyProfiles = await db
+            .from('profiles')
+            .select('id, role')
+            .inFilter('role', ['faculty', 'faculty_mentor']);
+        for (final r in facultyProfiles as List) {
+          final fid = (r as Map)['id']?.toString();
+          if (fid != null && fid.isNotEmpty && fid != studentId) {
+            facultyIds.add(fid);
+          }
+        }
+      } catch (_) {}
+    }
+
+    if (facultyIds.isEmpty) return;
+
+    final actor =
+        (studentName != null && studentName.trim().isNotEmpty)
+            ? studentName.trim()
+            : 'A student';
+    final cleanTitle =
+        title.trim().isNotEmpty ? title.trim() : 'an internship';
+    final cleanCompany =
+        companyName.trim().isNotEmpty ? ' at ${companyName.trim()}' : '';
+    final notifBody =
+        '$actor applied for $cleanTitle$cleanCompany and requires review.';
+
+    for (final fid in facultyIds) {
+      await notifyUser(
+        userId: fid,
+        title: 'New Internship Application',
+        body: notifBody,
+        type: 'application',
+        internshipId: internshipId,
+        client: db,
+      );
+    }
   }
 
   @override
