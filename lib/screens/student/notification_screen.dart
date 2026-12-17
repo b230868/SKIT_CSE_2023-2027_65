@@ -153,6 +153,184 @@ class _NotificationScreenState extends State<NotificationScreen> {
     }
   }
 
+  Widget _buildFilterChip({
+    required String label,
+    required String value,
+    required int? count,
+    required ColorScheme scheme,
+    bool highlight = false,
+  }) {
+    final selected = _filter == value;
+    final badgeBg = highlight
+        ? (selected
+            ? scheme.onSecondaryContainer.withValues(alpha: 0.16)
+            : scheme.primaryContainer)
+        : (selected
+            ? scheme.onSecondaryContainer.withValues(alpha: 0.12)
+            : scheme.surfaceContainerHighest);
+    final badgeFg = highlight && !selected
+        ? scheme.onPrimaryContainer
+        : (selected ? scheme.onSecondaryContainer : scheme.onSurfaceVariant);
+
+    return FilterChip(
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label),
+          if (count != null) ...[
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+              decoration: BoxDecoration(
+                color: badgeBg,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Text(
+                '$count',
+                key: ValueKey('notification_filter_count_$value'),
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: badgeFg,
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+      selected: selected,
+      onSelected: (_) => setState(() => _filter = value),
+    );
+  }
+
+  Widget _buildFilterRow(
+    List<AppNotification> all,
+    bool showCounts,
+    ColorScheme scheme,
+  ) {
+    final unreadCount = all.where((n) => !_isRead(n)).length;
+    final alerts = all.where((n) => n.type.toLowerCase() == 'alert').toList();
+    final unreadAlertCount = alerts.where((n) => !_isRead(n)).length;
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+      child: Row(
+        children: [
+          _buildFilterChip(
+            label: 'All',
+            value: 'all',
+            count: showCounts ? all.length : null,
+            scheme: scheme,
+          ),
+          const SizedBox(width: 8),
+          _buildFilterChip(
+            label: 'Unread',
+            value: 'unread',
+            count: showCounts ? unreadCount : null,
+            scheme: scheme,
+            highlight: unreadCount > 0,
+          ),
+          const SizedBox(width: 8),
+          _buildFilterChip(
+            label: 'Alerts',
+            value: 'alert',
+            count: showCounts ? alerts.length : null,
+            scheme: scheme,
+            highlight: unreadAlertCount > 0,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildNotificationBody(
+    AsyncSnapshot<List<AppNotification>> s,
+    List<AppNotification> all,
+    ColorScheme scheme,
+  ) {
+    if (s.connectionState == ConnectionState.waiting && !s.hasData) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (s.hasError) {
+      return const Center(child: Text('Could not load notifications.'));
+    }
+
+    final list = all.where((n) {
+      if (_filter == 'unread') return !_isRead(n);
+      if (_filter == 'alert') return n.type.toLowerCase() == 'alert';
+      return true;
+    }).toList();
+
+    if (list.isEmpty) {
+      return RefreshIndicator(
+        onRefresh: _refresh,
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            const SizedBox(height: 120),
+            Center(
+              child: Text(
+                _filter == 'all'
+                    ? 'No notifications yet.'
+                    : 'No matching notifications.',
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return RefreshIndicator(
+      onRefresh: _refresh,
+      child: ListView.separated(
+        physics: const AlwaysScrollableScrollPhysics(),
+        itemCount: list.length,
+        separatorBuilder: (_, _) => const Divider(height: 1),
+        itemBuilder: (context, i) {
+          final n = list[i];
+          final read = _isRead(n);
+          final hasLink = n.applicationId != null ||
+              n.noticeId != null ||
+              n.queryId != null ||
+              n.nocRequestId != null;
+          return Dismissible(
+            key: ValueKey(n.id),
+            direction: DismissDirection.endToStart,
+            background: Container(
+              color: scheme.errorContainer,
+              alignment: Alignment.centerRight,
+              padding: const EdgeInsets.only(right: 20),
+              child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
+            ),
+            onDismissed: (_) => _delete(n),
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: read
+                    ? scheme.surfaceContainerHighest
+                    : scheme.primaryContainer,
+                child: Icon(_iconFor(n.type)),
+              ),
+              title: Text(
+                n.title,
+                style: TextStyle(
+                  fontWeight: read ? FontWeight.normal : FontWeight.bold,
+                ),
+              ),
+              subtitle: Text(n.body),
+              trailing: hasLink
+                  ? const Icon(Icons.chevron_right)
+                  : (read
+                        ? null
+                        : const Icon(Icons.circle, size: 10, color: Colors.blue)),
+              onTap: () => _open(n),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -188,116 +366,19 @@ class _NotificationScreenState extends State<NotificationScreen> {
       body: Column(
         children: [
           const SyncStatusBanner(),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-            child: Row(
-              children: [
-                FilterChip(
-                  label: const Text('All'),
-                  selected: _filter == 'all',
-                  onSelected: (_) => setState(() => _filter = 'all'),
-                ),
-                const SizedBox(width: 8),
-                FilterChip(
-                  label: const Text('Unread'),
-                  selected: _filter == 'unread',
-                  onSelected: (_) => setState(() => _filter = 'unread'),
-                ),
-                const SizedBox(width: 8),
-                FilterChip(
-                  label: const Text('Alerts'),
-                  selected: _filter == 'alert',
-                  onSelected: (_) => setState(() => _filter = 'alert'),
-                ),
-              ],
-            ),
-          ),
           Expanded(
             child: StreamBuilder<List<AppNotification>>(
               stream: _stream,
               builder: (context, s) {
-                if (s.connectionState == ConnectionState.waiting && !s.hasData) {
-                  return const Center(child: CircularProgressIndicator());
-                }
-                if (s.hasError) {
-                  return const Center(child: Text('Could not load notifications.'));
-                }
                 final all = (s.data ?? const <AppNotification>[])
                     .where((n) => !_hidden.contains(n.id))
                     .toList();
-                final list = all.where((n) {
-                  if (_filter == 'unread') return !_isRead(n);
-                  if (_filter == 'alert') return n.type.toLowerCase() == 'alert';
-                  return true;
-                }).toList();
 
-                if (list.isEmpty) {
-                  return RefreshIndicator(
-                    onRefresh: _refresh,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      children: [
-                        const SizedBox(height: 120),
-                        Center(
-                          child: Text(
-                            _filter == 'all'
-                                ? 'No notifications yet.'
-                                : 'No matching notifications.',
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                }
-
-                return RefreshIndicator(
-                  onRefresh: _refresh,
-                  child: ListView.separated(
-                    physics: const AlwaysScrollableScrollPhysics(),
-                    itemCount: list.length,
-                    separatorBuilder: (_, _) => const Divider(height: 1),
-                    itemBuilder: (context, i) {
-                      final n = list[i];
-                      final read = _isRead(n);
-                      final hasLink = n.applicationId != null ||
-                          n.noticeId != null ||
-                          n.queryId != null ||
-                          n.nocRequestId != null;
-                      return Dismissible(
-                        key: ValueKey(n.id),
-                        direction: DismissDirection.endToStart,
-                        background: Container(
-                          color: scheme.errorContainer,
-                          alignment: Alignment.centerRight,
-                          padding: const EdgeInsets.only(right: 20),
-                          child: Icon(Icons.delete_outline, color: scheme.onErrorContainer),
-                        ),
-                        onDismissed: (_) => _delete(n),
-                        child: ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor: read
-                                ? scheme.surfaceContainerHighest
-                                : scheme.primaryContainer,
-                            child: Icon(_iconFor(n.type)),
-                          ),
-                          title: Text(
-                            n.title,
-                            style: TextStyle(
-                              fontWeight: read ? FontWeight.normal : FontWeight.bold,
-                            ),
-                          ),
-                          subtitle: Text(n.body),
-                          trailing: hasLink
-                              ? const Icon(Icons.chevron_right)
-                              : (read
-                                    ? null
-                                    : const Icon(Icons.circle, size: 10, color: Colors.blue)),
-                          onTap: () => _open(n),
-                        ),
-                      );
-                    },
-                  ),
+                return Column(
+                  children: [
+                    _buildFilterRow(all, s.hasData, scheme),
+                    Expanded(child: _buildNotificationBody(s, all, scheme)),
+                  ],
                 );
               },
             ),
