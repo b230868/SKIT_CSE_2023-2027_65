@@ -331,10 +331,17 @@ class ReportService {
             .select('type, is_read, internship_id, reference_id')
             .or(ownerFilter);
       } catch (_) {
-        notifRows = await _db
-            .from('notifications')
-            .select('type, is_read')
-            .eq('user_id', uid);
+        try {
+          notifRows = await _db
+              .from('notifications')
+              .select('type, is_read, reference_id')
+              .inFilter('recipient_id', studentKeys);
+        } catch (_) {
+          notifRows = await _db
+              .from('notifications')
+              .select('type, is_read')
+              .eq('user_id', uid);
+        }
       }
       for (final raw in notifRows) {
         final n = Map<String, dynamic>.from(raw as Map);

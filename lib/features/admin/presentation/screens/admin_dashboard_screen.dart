@@ -29,7 +29,7 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
   int _totalUsers = 0;
   int _activeInternships = 0;
   int _pendingAffiliations = 0;
-  final int _erpSyncedCount = 100;
+  int _erpSyncedCount = 0;
   List<Map<String, dynamic>> _recentEvents = [];
 
   @override
@@ -40,39 +40,64 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
 
   Future<void> _loadMetrics() async {
     setState(() => _isLoading = true);
+    final client = Supabase.instance.client;
+    int userCount = 0;
+    int internCount = 0;
+    int affCount = 0;
+    int erpPercent = 0;
+    List<Map<String, dynamic>> events = [];
+
     try {
-      final client = Supabase.instance.client;
       final userRes = await client.from('profiles').select('id').count(CountOption.exact);
+      userCount = userRes.count;
+    } catch (_) {}
+
+    try {
       final internRes = await client.from('internships').select('id').count(CountOption.exact);
+      internCount = internRes.count;
+    } catch (_) {}
+
+    try {
       final affRes = await client
           .from('company_affiliation_requests')
           .select('id')
           .eq('status', 'pending')
           .count(CountOption.exact);
+      affCount = affRes.count;
+    } catch (_) {}
+
+    try {
+      final evalRes = await client
+          .from('evaluations')
+          .select('id, status');
+      final evalList = evalRes as List;
+      if (evalList.isNotEmpty) {
+        final verifiedCount = evalList.where((e) {
+          final s = (e['status'] ?? '').toString().toLowerCase();
+          return s == 'verified' || s == 'completed' || s == 'submitted';
+        }).length;
+        erpPercent = ((verifiedCount / evalList.length) * 100).round();
+      }
+    } catch (_) {}
+
+    try {
       final notifRes = await client
           .from('notifications')
           .select('title, message, created_at')
           .order('created_at', ascending: false)
           .limit(5);
+      events = List<Map<String, dynamic>>.from(notifRes as List);
+    } catch (_) {}
 
-      final userCount = userRes.count;
-      final internCount = internRes.count;
-      final affCount = affRes.count;
-      final notifRows = notifRes as List;
-
-      if (mounted) {
-        setState(() {
-          _totalUsers = userCount;
-          _activeInternships = internCount;
-          _pendingAffiliations = affCount;
-          _recentEvents = List<Map<String, dynamic>>.from(notifRows);
-          _isLoading = false;
-        });
-      }
-    } catch (_) {
-      if (mounted) {
-        setState(() => _isLoading = false);
-      }
+    if (mounted) {
+      setState(() {
+        _totalUsers = userCount;
+        _activeInternships = internCount;
+        _pendingAffiliations = affCount;
+        _erpSyncedCount = erpPercent;
+        _recentEvents = events;
+        _isLoading = false;
+      });
     }
   }
 

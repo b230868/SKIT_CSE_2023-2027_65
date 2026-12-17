@@ -268,8 +268,9 @@ class AuthService {
       return AppUser.fromMap(fallback, email: user.email ?? '');
     }
 
-    // Self-healing: If user profile was downgraded to student by trigger,
-    // but user registered as faculty / staff, heal role in profiles table.
+    // Trust the authoritative role stored in `profiles` (never silently elevate
+    // in memory if RLS rejects a self-update, because DB policies still enforce
+    // the real stored role).
     var currentRole = (data['role'] ?? 'student').toString().toLowerCase().trim();
     if (currentRole == 'student' &&
         (metaRole == 'faculty' ||
@@ -285,9 +286,17 @@ class AuthService {
               : 'industry_supervisor';
       try {
         await _client.from('profiles').update({'role': targetRole}).eq('id', user.id);
-        currentRole = targetRole;
+        final refreshed = await _client
+            .from('profiles')
+            .select('role')
+            .eq('id', user.id)
+            .maybeSingle();
+        final dbRole = refreshed?['role']?.toString().toLowerCase().trim();
+        if (dbRole != null && dbRole.isNotEmpty) {
+          currentRole = dbRole;
+        }
       } catch (_) {
-        currentRole = targetRole;
+        // Keep the verified DB role if RLS prevents self-role changes.
       }
     }
 

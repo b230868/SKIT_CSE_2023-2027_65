@@ -7,6 +7,7 @@ import '../../../../core/utils.dart';
 import '../../../../core/widgets/app_search_bar.dart';
 import '../../../../core/widgets/empty_state_widget.dart';
 import '../../../../core/widgets/status_chip.dart';
+import '../../../auth/data/auth_service.dart';
 
 class AdminUserManagementScreen extends StatefulWidget {
   const AdminUserManagementScreen({super.key});
@@ -374,26 +375,134 @@ class _AdminUserManagementScreenState extends State<AdminUserManagementScreen> {
                     style: const TextStyle(fontSize: 12),
                   ),
                   value: isActive,
-                  onChanged: (val) {
+                  onChanged: (val) async {
+                    final previous = isActive;
                     setModalState(() {
                       user['is_active'] = val;
                       isActive = val;
                     });
                     setState(() {});
-                    showSnack(
-                      context,
-                      'User status updated to ${val ? "Active" : "Suspended"}',
-                    );
+                    try {
+                      await Supabase.instance.client
+                          .from('profiles')
+                          .update({'is_active': val})
+                          .eq('id', user['id']);
+                      if (context.mounted) {
+                        showSnack(
+                          context,
+                          'User status updated to ${val ? "Active" : "Suspended"}',
+                        );
+                      }
+                    } catch (e) {
+                      setModalState(() {
+                        user['is_active'] = previous;
+                        isActive = previous;
+                      });
+                      setState(() {});
+                      if (context.mounted) {
+                        showSnack(
+                          context,
+                          'Failed to update user status: $e',
+                          error: true,
+                        );
+                      }
+                    }
+                  },
+                ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue:
+                      RoleConfig.key(
+                        RoleConfig.normalize(user['role']?.toString()),
+                      ),
+                  decoration: const InputDecoration(
+                    labelText: 'Assigned Role',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'student', child: Text('Student')),
+                    DropdownMenuItem(
+                      value: 'faculty_mentor',
+                      child: Text('Faculty Mentor'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'tp_officer',
+                      child: Text('T&P Officer'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'industry_supervisor',
+                      child: Text('Industry Supervisor'),
+                    ),
+                    DropdownMenuItem(value: 'admin', child: Text('Admin')),
+                  ],
+                  onChanged: (newRole) async {
+                    if (newRole == null) return;
+                    final prevRole = user['role'];
+                    try {
+                      final client = Supabase.instance.client;
+                      try {
+                        await client.rpc(
+                          'admin_assign_user_role',
+                          params: {
+                            'target_user_id': user['id'],
+                            'new_role': newRole,
+                          },
+                        );
+                      } catch (_) {
+                        await client
+                            .from('profiles')
+                            .update({'role': newRole})
+                            .eq('id', user['id']);
+                      }
+                      setModalState(() => user['role'] = newRole);
+                      setState(() {});
+                      if (context.mounted) {
+                        showSnack(context, 'Role updated to $newRole');
+                      }
+                    } catch (e) {
+                      setModalState(() => user['role'] = prevRole);
+                      if (context.mounted) {
+                        showSnack(
+                          context,
+                          'Could not update role: $e',
+                          error: true,
+                        );
+                      }
+                    }
                   },
                 ),
                 const SizedBox(height: 20),
                 FilledButton.icon(
-                  onPressed: () {
-                    Navigator.pop(ctx);
-                    showSnack(
-                      context,
-                      'Password reset link dispatched to ${user['email']}',
-                    );
+                  onPressed: () async {
+                    final email = (user['email'] ?? '').toString().trim();
+                    if (email.isEmpty) {
+                      showSnack(
+                        context,
+                        'User has no email address on file.',
+                        error: true,
+                      );
+                      return;
+                    }
+                    try {
+                      await AuthService().sendPasswordResetEmail(email: email);
+                      if (!ctx.mounted) return;
+                      Navigator.pop(ctx);
+                      if (mounted) {
+                        showSnack(
+                          context,
+                          'Password reset link dispatched to $email',
+                        );
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        showSnack(
+                          context,
+                          AuthService.parseAuthErrorMessage(e),
+                          error: true,
+                        );
+                      }
+                    }
                   },
                   icon: const Icon(Icons.lock_reset),
                   label: const Text('Send Password Reset Link'),
@@ -426,34 +535,30 @@ class _AdminUserManagementScreenState extends State<AdminUserManagementScreen> {
   }
 
   void _showAddUserDialog() {
-    final nameCtrl = TextEditingController();
     final emailCtrl = TextEditingController();
     final branchCtrl = TextEditingController();
-    String role = 'student';
+    String role = 'faculty_mentor';
 
     showDialog(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (context, setDialogState) => AlertDialog(
-          title: const Text('Create Institutional User'),
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          title: const Text('Assign Institutional Role'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                TextField(
-                  controller: nameCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Full Name',
-                    isDense: true,
-                  ),
+                const Text(
+                  'Enter the registered email of a signed-up account to elevate its role and branch in Supabase:',
+                  style: TextStyle(fontSize: 12, color: AppTheme.slateMuted),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: emailCtrl,
                   keyboardType: TextInputType.emailAddress,
                   decoration: const InputDecoration(
-                    labelText: 'Official Email',
+                    labelText: 'Registered User Email *',
                     isDense: true,
                   ),
                 ),
@@ -461,7 +566,7 @@ class _AdminUserManagementScreenState extends State<AdminUserManagementScreen> {
                 DropdownButtonFormField<String>(
                   initialValue: role,
                   decoration: const InputDecoration(
-                    labelText: 'Role',
+                    labelText: 'Target Role',
                     isDense: true,
                   ),
                   items: const [
@@ -478,14 +583,16 @@ class _AdminUserManagementScreenState extends State<AdminUserManagementScreen> {
                       value: 'industry_supervisor',
                       child: Text('Industry Supervisor'),
                     ),
+                    DropdownMenuItem(value: 'admin', child: Text('Admin')),
                   ],
-                  onChanged: (v) => setDialogState(() => role = v ?? 'student'),
+                  onChanged: (v) =>
+                      setDialogState(() => role = v ?? 'faculty_mentor'),
                 ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: branchCtrl,
                   decoration: const InputDecoration(
-                    labelText: 'Branch / Department',
+                    labelText: 'Branch / Department (optional)',
                     hintText: 'e.g. CSE / IT / ECE',
                     isDense: true,
                   ),
@@ -499,29 +606,72 @@ class _AdminUserManagementScreenState extends State<AdminUserManagementScreen> {
               child: const Text('Cancel'),
             ),
             FilledButton(
-              onPressed: () {
-                final name = nameCtrl.text.trim();
-                final email = emailCtrl.text.trim();
-                if (name.isEmpty || email.isEmpty) {
-                  showSnack(context, 'Please fill in required fields', error: true);
+              onPressed: () async {
+                final email = emailCtrl.text.trim().toLowerCase();
+                final branch = branchCtrl.text.trim();
+                if (email.isEmpty || !email.contains('@')) {
+                  showSnack(
+                    dialogCtx,
+                    'Please enter a valid registered email.',
+                    error: true,
+                  );
                   return;
                 }
-                final newUser = {
-                  'id': 'new-${DateTime.now().millisecondsSinceEpoch}',
-                  'full_name': name,
-                  'email': email,
-                  'role': role,
-                  'branch': branchCtrl.text.trim(),
-                  'is_active': true,
-                  'created_at': DateTime.now().toIso8601String(),
-                };
-                setState(() {
-                  _users.insert(0, newUser);
-                });
-                Navigator.pop(ctx);
-                showSnack(context, 'New user "$name" created successfully');
+                try {
+                  final client = Supabase.instance.client;
+                  final target = await client
+                      .from('profiles')
+                      .select('id, full_name, email')
+                      .ilike('email', email)
+                      .maybeSingle();
+                  if (target == null || target['id'] == null) {
+                    if (dialogCtx.mounted) {
+                      showSnack(
+                        dialogCtx,
+                        'No registered user found with email $email.',
+                        error: true,
+                      );
+                    }
+                    return;
+                  }
+                  final targetId = target['id'].toString();
+                  try {
+                    await client.rpc(
+                      'admin_assign_user_role',
+                      params: {'target_user_id': targetId, 'new_role': role},
+                    );
+                  } catch (_) {
+                    await client
+                        .from('profiles')
+                        .update({'role': role})
+                        .eq('id', targetId);
+                  }
+                  if (branch.isNotEmpty) {
+                    await client
+                        .from('profiles')
+                        .update({'branch': branch, 'department': branch})
+                        .eq('id', targetId);
+                  }
+                  if (!ctx.mounted) return;
+                  Navigator.pop(ctx);
+                  await _fetchUsers();
+                  if (mounted) {
+                    showSnack(
+                      context,
+                      'Updated ${target['full_name'] ?? email} to $role',
+                    );
+                  }
+                } catch (e) {
+                  if (dialogCtx.mounted) {
+                    showSnack(
+                      dialogCtx,
+                      'Could not assign role: $e',
+                      error: true,
+                    );
+                  }
+                }
               },
-              child: const Text('Create User'),
+              child: const Text('Save Role'),
             ),
           ],
         ),
