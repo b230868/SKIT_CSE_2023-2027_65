@@ -891,6 +891,15 @@ class SupabaseItrRepository implements ItrRepository {
       if (row != null && row['industry_id'] != null) {
         return row['industry_id'].toString();
       }
+
+      final direct = await _client
+          .from('industries')
+          .select('id')
+          .eq('id', user.id)
+          .maybeSingle();
+      if (direct != null && direct['id'] != null) {
+        return direct['id'].toString();
+      }
     } catch (_) {}
 
     return null;

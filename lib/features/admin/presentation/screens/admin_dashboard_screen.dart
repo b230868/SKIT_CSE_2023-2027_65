@@ -220,7 +220,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           subtitle: 'Students, Staff, Mentors',
                           icon: Icons.group_outlined,
                           color: const Color(0xFF3B82F6),
-                          onTap: () => widget.onNavigateTab?.call(1),
+                          onTap: () {
+                            if (widget.onNavigateTab != null) {
+                              widget.onNavigateTab!(1);
+                            } else {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      const AdminUserManagementScreen(),
+                                ),
+                              );
+                            }
+                          },
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -231,7 +242,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           subtitle: 'Ongoing across sectors',
                           icon: Icons.work_outline,
                           color: const Color(0xFF10B981),
-                          onTap: () => widget.onNavigateTab?.call(1),
+                          onTap: () {
+                            if (widget.onNavigateTab != null) {
+                              widget.onNavigateTab!(1);
+                            } else {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      const AdminUserManagementScreen(),
+                                ),
+                              );
+                            }
+                          },
                         ),
                       ),
                     ],
@@ -247,7 +269,18 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           icon: Icons.apartment_outlined,
                           color: const Color(0xFFF59E0B),
                           badge: _pendingAffiliations > 0 ? 'Needs Review' : null,
-                          onTap: () => widget.onNavigateTab?.call(2),
+                          onTap: () {
+                            if (widget.onNavigateTab != null) {
+                              widget.onNavigateTab!(2);
+                            } else {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) =>
+                                      const AdminAffiliationsScreen(),
+                                ),
+                              );
+                            }
+                          },
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -258,7 +291,17 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           subtitle: 'Grades & ITR synced',
                           icon: Icons.sync_alt,
                           color: const Color(0xFF8B5CF6),
-                          onTap: () => widget.onNavigateTab?.call(3),
+                          onTap: () {
+                            if (widget.onNavigateTab != null) {
+                              widget.onNavigateTab!(3);
+                            } else {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => const AdminErpSyncScreen(),
+                                ),
+                              );
+                            }
+                          },
                         ),
                       ),
                     ],
