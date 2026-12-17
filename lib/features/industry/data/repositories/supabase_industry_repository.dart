@@ -256,19 +256,36 @@ class SupabaseIndustryRepository implements IndustryRepository {
 
     try {
       final progressRows = await _client
-          .from('internship_progress_updates')
-          .select('internship_id, progress_percentage, created_at')
+          .from('progress_updates')
+          .select('internship_id, percent, captured_at, created_at')
           .inFilter('internship_id', internshipIds)
-          .order('created_at', ascending: false);
+          .order('captured_at', ascending: false);
 
       for (final row in (progressRows as List)) {
         final id = row['internship_id']?.toString();
         if (id != null && !latestProgress.containsKey(id)) {
-          latestProgress[id] =
-              (row['progress_percentage'] as num?)?.toDouble() ?? 0.0;
+          latestProgress[id] = (row['percent'] as num?)?.toDouble() ?? 0.0;
         }
       }
     } catch (_) {}
+
+    if (latestProgress.length < internshipIds.length) {
+      try {
+        final progressRows = await _client
+            .from('internship_progress_updates')
+            .select('internship_id, progress_percentage, created_at')
+            .inFilter('internship_id', internshipIds)
+            .order('created_at', ascending: false);
+
+        for (final row in (progressRows as List)) {
+          final id = row['internship_id']?.toString();
+          if (id != null && !latestProgress.containsKey(id)) {
+            latestProgress[id] =
+                (row['progress_percentage'] as num?)?.toDouble() ?? 0.0;
+          }
+        }
+      } catch (_) {}
+    }
 
     final result = <IndustryInternshipModel>[];
 
@@ -284,10 +301,10 @@ class SupabaseIndustryRepository implements IndustryRepository {
       final internshipId = internship['id'].toString();
 
       final evalStatus = latestEvaluationStatus[internshipId] ?? 'pending';
+      final storedProgress = (internship['progress'] as num?)?.toDouble() ?? 0.0;
+      final logProgress = latestProgress[internshipId] ?? 0.0;
       final progress =
-          ((internship['progress'] as num?)?.toDouble() ??
-                  latestProgress[internshipId] ??
-                  0.0)
+          (storedProgress >= logProgress ? storedProgress : logProgress)
               .clamp(0.0, 100.0)
               .toDouble();
       final startDateVal = internship['start_date'] != null

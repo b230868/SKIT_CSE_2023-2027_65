@@ -10,7 +10,10 @@ import 'package:prashikshan/features/industry/data/models/industry_internship_mo
 import 'package:prashikshan/features/industry/data/services/industry_service.dart';
 
 import 'industry_attendance_screen.dart';
+import 'industry_evaluation_list_screen.dart';
 import 'industry_internship_details_screen.dart';
+import 'industry_itr_list_screen.dart';
+import 'industry_reports_screen.dart';
 import 'internship_management_screen.dart';
 
 class IndustryDashboardScreen extends StatefulWidget {
@@ -633,6 +636,56 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
                     ),
                   ),
                 ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 20),
+
+          const Text(
+            'Quick Actions',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              FilledButton.icon(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const IndustryItrListScreen(),
+                  ),
+                ).then((_) => _loadData()),
+                icon: const Icon(Icons.description_outlined, size: 18),
+                label: const Text('Review ITRs'),
+              ),
+              FilledButton.tonalIcon(
+                onPressed: () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const IndustryEvaluationListScreen(),
+                  ),
+                ).then((_) => _loadData()),
+                icon: const Icon(Icons.grading_outlined, size: 18),
+                label: const Text('Evaluations'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _navigateToTabOrScreen(
+                  2,
+                  IndustryAttendanceScreen(service: _service),
+                ),
+                icon: const Icon(Icons.fact_check_outlined, size: 18),
+                label: const Text('Attendance'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _navigateToTabOrScreen(
+                  3,
+                  IndustryReportsScreen(service: _service),
+                ),
+                icon: const Icon(Icons.bar_chart_outlined, size: 18),
+                label: const Text('Reports'),
               ),
             ],
           ),

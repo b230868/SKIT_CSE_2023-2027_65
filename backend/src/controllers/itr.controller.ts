@@ -27,9 +27,18 @@ async function resolveIndustryIds(profileId: string): Promise<string[]> {
 async function resolveMentorStudentIds(profileId: string): Promise<string[]> {
   const assignments = await prisma.faculty_mentor_assignments.findMany({
     where: { mentor_id: profileId },
-    select: { student_id: true },
+    include: { students: { select: { id: true, user_id: true } } },
   });
-  return assignments.map((a) => a.student_id);
+  const ids = new Set<string>();
+  for (const a of assignments) {
+    if (a.student_id) ids.add(a.student_id);
+    if (a.students?.user_id) ids.add(a.students.user_id);
+  }
+  return Array.from(ids);
+}
+
+function getStudentIdentifiers(user?: { studentId?: string; profileId: string }): string[] {
+  return [user?.studentId, user?.profileId].filter((v): v is string => Boolean(v));
 }
 
 export class ItrController {
@@ -45,10 +54,11 @@ export class ItrController {
 
       const where: any = {};
       if (user.role === "student") {
-        if (!user.studentId) {
+        const studentIds = getStudentIdentifiers(user);
+        if (studentIds.length === 0) {
           throw ApiError.forbidden("No student profile found");
         }
-        where.student_id = user.studentId;
+        where.student_id = { in: studentIds };
       } else if (user.role === "industry_supervisor") {
         const industryIds = await resolveIndustryIds(user.profileId);
         if (industryIds.length === 0) {
@@ -151,7 +161,11 @@ export class ItrController {
       const user = req.user;
       if (!user) throw ApiError.unauthorized();
 
-      if (user.role !== "student" || !user.studentId) {
+      if (user.role !== "student") {
+        throw ApiError.forbidden("Only students can initialize an ITR.");
+      }
+      const studentIds = getStudentIdentifiers(user);
+      if (studentIds.length === 0) {
         throw ApiError.forbidden("Only students with a valid enrollment profile can initialize an ITR.");
       }
 
@@ -172,7 +186,7 @@ export class ItrController {
         throw ApiError.notFound("Associated internship not found");
       }
 
-      if (internship.student_id !== user.studentId) {
+      if (!studentIds.includes(internship.student_id)) {
         throw ApiError.forbidden(
           "Access denied: this internship is not associated with your student account"
         );
@@ -197,7 +211,7 @@ export class ItrController {
         return sendSuccess(res, existing, { statusCode: 200 });
       }
 
-      const canonicalStudentId = user.studentId;
+      const canonicalStudentId = user.studentId || internship.student_id || user.profileId;
       let created;
       try {
         created = await prisma.itrs.create({
@@ -267,7 +281,8 @@ export class ItrController {
       }
 
       if (user.role === "student") {
-        if (!user.studentId || itr.student_id !== user.studentId) {
+        const studentIds = getStudentIdentifiers(user);
+        if (studentIds.length === 0 || !studentIds.includes(itr.student_id)) {
           throw ApiError.forbidden("Access denied: you can only view your own ITR");
         }
       } else if (user.role === "industry_supervisor") {
@@ -566,12 +581,13 @@ export class ItrController {
       }
 
       // Verification of student ownership against both ITR and linked internship
-      if (!user.studentId) {
+      const studentIds = getStudentIdentifiers(user);
+      if (studentIds.length === 0) {
         throw ApiError.forbidden("Student enrollment record not found for this account.");
       }
       if (
         !isStudentItrOwner({
-          studentIds: [user.studentId],
+          studentIds,
           itrStudentId: existing.student_id,
           internshipStudentId: existing.internships.student_id,
         })
