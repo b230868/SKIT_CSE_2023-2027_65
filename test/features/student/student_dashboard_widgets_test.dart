@@ -454,6 +454,76 @@ void main() {
   });
 
   group('Notification Screen Tests', () {
+    testWidgets('shows accurate item counts on All, Unread, and Alerts filters', (
+      tester,
+    ) async {
+      final notifs = [
+        AppNotification(
+          id: 'n-1',
+          title: 'Application Approved',
+          body: 'Approved by faculty',
+          type: 'application',
+          isRead: true,
+          createdAt: DateTime.now().subtract(const Duration(hours: 3)),
+        ),
+        AppNotification(
+          id: 'n-2',
+          title: 'Document Verified',
+          body: 'Offer letter verified',
+          type: 'document',
+          isRead: false,
+          createdAt: DateTime.now().subtract(const Duration(hours: 1)),
+        ),
+        AppNotification(
+          id: 'n-3',
+          title: 'Milestone Reached',
+          body: 'Crossed 50% progress',
+          type: 'alert',
+          isRead: false,
+          createdAt: DateTime.now().subtract(const Duration(minutes: 10)),
+        ),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: NotificationScreen(
+            service: _FakeNotificationDataSource(notifs),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('notification_filter_count_all'))).data,
+        '3',
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('notification_filter_count_unread'))).data,
+        '2',
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('notification_filter_count_alert'))).data,
+        '1',
+      );
+
+      // Opening an unread notification immediately updates the Unread filter count.
+      await tester.tap(find.text('Milestone Reached'));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('notification_filter_count_all'))).data,
+        '3',
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('notification_filter_count_unread'))).data,
+        '1',
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const ValueKey('notification_filter_count_alert'))).data,
+        '1',
+      );
+    });
+
     testWidgets('supports All, Unread, and Alerts filters', (tester) async {
       final notifs = [
         AppNotification(
