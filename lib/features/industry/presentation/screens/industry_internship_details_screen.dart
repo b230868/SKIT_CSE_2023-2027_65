@@ -112,9 +112,7 @@ class _IndustryInternshipDetailsScreenState
 
   Future<void> _handleIssueOfferLetter() async {
     final urlController = TextEditingController(
-      text:
-          _internship.offerLetterUrl ??
-          'https://storage.prashikshan.edu/offer_letters/${_internship.id}.pdf',
+      text: _internship.offerLetterUrl ?? '',
     );
     final confirmed = await showDialog<bool>(
       context: context,
@@ -130,6 +128,7 @@ class _IndustryInternshipDetailsScreenState
               controller: urlController,
               decoration: const InputDecoration(
                 labelText: 'Document / File URL',
+                hintText: 'https://...',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -141,7 +140,22 @@ class _IndustryInternshipDetailsScreenState
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () {
+              final raw = urlController.text.trim();
+              final uri = Uri.tryParse(raw);
+              if (raw.isEmpty ||
+                  uri == null ||
+                  !(uri.scheme == 'http' || uri.scheme == 'https') ||
+                  uri.host.isEmpty) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  const SnackBar(
+                    content: Text('Please enter a valid http(s) document URL.'),
+                  ),
+                );
+                return;
+              }
+              Navigator.pop(ctx, true);
+            },
             child: const Text('Issue Offer Letter'),
           ),
         ],
@@ -209,9 +223,7 @@ class _IndustryInternshipDetailsScreenState
 
   Future<void> _handleIssueCertificate() async {
     final urlController = TextEditingController(
-      text:
-          _internship.certificateUrl ??
-          'https://storage.prashikshan.edu/certificates/${_internship.id}.pdf',
+      text: _internship.certificateUrl ?? '',
     );
     final confirmed = await showDialog<bool>(
       context: context,
@@ -229,6 +241,7 @@ class _IndustryInternshipDetailsScreenState
               controller: urlController,
               decoration: const InputDecoration(
                 labelText: 'Certificate Document URL',
+                hintText: 'https://...',
                 border: OutlineInputBorder(),
               ),
             ),
@@ -240,7 +253,24 @@ class _IndustryInternshipDetailsScreenState
             child: const Text('Cancel'),
           ),
           FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
+            onPressed: () {
+              final raw = urlController.text.trim();
+              final uri = Uri.tryParse(raw);
+              if (raw.isEmpty ||
+                  uri == null ||
+                  !(uri.scheme == 'http' || uri.scheme == 'https') ||
+                  uri.host.isEmpty) {
+                ScaffoldMessenger.of(ctx).showSnackBar(
+                  const SnackBar(
+                    content: Text(
+                      'Please enter a valid http(s) certificate URL.',
+                    ),
+                  ),
+                );
+                return;
+              }
+              Navigator.pop(ctx, true);
+            },
             child: const Text('Issue Certificate'),
           ),
         ],

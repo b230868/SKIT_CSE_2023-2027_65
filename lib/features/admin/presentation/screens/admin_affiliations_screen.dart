@@ -58,24 +58,86 @@ class _AdminAffiliationsScreenState extends State<AdminAffiliationsScreen> {
   }) async {
     try {
       final client = Supabase.instance.client;
+      final updatePayload = <String, dynamic>{
+        'status': newStatus,
+        'reviewed_at': DateTime.now().toIso8601String(),
+        if (client.auth.currentUser != null)
+          'reviewed_by': client.auth.currentUser!.id,
+        if (reason != null && reason.isNotEmpty) 'review_remarks': reason,
+      };
       await client
           .from('company_affiliation_requests')
-          .update({'status': newStatus})
+          .update(updatePayload)
           .eq('id', req['id']);
-    } catch (_) {
-      // Fallback to local state if offline
-    }
 
-    setState(() {
-      req['status'] = newStatus;
-      if (reason != null) req['rejection_reason'] = reason;
-    });
+      // When approved, automatically provision the company and link the
+      // requester in `industry_users` so they are no longer unassigned.
+      if (newStatus == 'approved') {
+        final companyName = (req['company_name'] ?? '').toString().trim();
+        final requesterId = req['user_id']?.toString();
+        if (companyName.isNotEmpty) {
+          var industryRow = await client
+              .from('industries')
+              .select('id')
+              .ilike('name', companyName)
+              .maybeSingle();
 
-    if (mounted) {
+          String? industryId = industryRow?['id']?.toString();
+          if (industryId == null) {
+            final inserted = await client
+                .from('industries')
+                .insert({
+                  'name': companyName,
+                  if ((req['contact_email'] ?? '').toString().isNotEmpty)
+                    'contact_email': req['contact_email'],
+                  if ((req['contact_phone'] ?? '').toString().isNotEmpty)
+                    'contact_phone': req['contact_phone'],
+                  if ((req['company_address'] ?? '').toString().isNotEmpty)
+                    'address': req['company_address'],
+                })
+                .select('id')
+                .maybeSingle();
+            industryId = inserted?['id']?.toString();
+          }
+
+          if (industryId != null &&
+              requesterId != null &&
+              requesterId.isNotEmpty) {
+            final existingMap = await client
+                .from('industry_users')
+                .select('id')
+                .eq('user_id', requesterId)
+                .eq('industry_id', industryId)
+                .maybeSingle();
+            if (existingMap == null) {
+              await client.from('industry_users').insert({
+                'user_id': requesterId,
+                'industry_id': industryId,
+                if (client.auth.currentUser != null)
+                  'assigned_by': client.auth.currentUser!.id,
+              });
+            }
+          }
+        }
+      }
+
+      if (!mounted) return;
+      setState(() {
+        req['status'] = newStatus;
+        if (reason != null) req['rejection_reason'] = reason;
+      });
       showSnack(
         context,
         '${req['company_name']} affiliation has been $newStatus',
       );
+    } catch (e) {
+      if (mounted) {
+        showSnack(
+          context,
+          'Could not update affiliation request: $e',
+          error: true,
+        );
+      }
     }
   }
 

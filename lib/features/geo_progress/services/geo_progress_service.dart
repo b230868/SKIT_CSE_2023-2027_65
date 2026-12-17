@@ -67,7 +67,9 @@ class GeoProgressService {
         ),
       );
 
-      if (pos.isMocked || pos.accuracy > maxAccuracyM) {
+      // Reject mocked locations, but keep real device/browser coordinates even
+      // when indoor/Wi-Fi accuracy exceeds 100m (store the measured accuracy).
+      if (pos.isMocked) {
         return _fallbackPosition();
       }
       return pos;

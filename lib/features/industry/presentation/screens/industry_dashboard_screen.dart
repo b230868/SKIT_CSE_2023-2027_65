@@ -54,14 +54,23 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
       final client = Supabase.instance.client;
       final user = client.auth.currentUser;
       if (user == null) return;
-      final rows = await client
-          .from('notifications')
-          .select('id')
-          .or('user_id.eq.${user.id},recipient_id.eq.${user.id}')
-          .eq('is_read', false);
+      List<dynamic> rows;
+      try {
+        rows = await client
+            .from('notifications')
+            .select('id')
+            .or('user_id.eq.${user.id},recipient_id.eq.${user.id}')
+            .eq('is_read', false);
+      } catch (_) {
+        rows = await client
+            .from('notifications')
+            .select('id')
+            .eq('recipient_id', user.id)
+            .eq('is_read', false);
+      }
       if (mounted) {
         setState(() {
-          _unreadCount = (rows as List).length;
+          _unreadCount = rows.length;
         });
       }
     } catch (_) {}
@@ -113,13 +122,23 @@ class _IndustryDashboardScreenState extends State<IndustryDashboardScreen> {
             final client = Supabase.instance.client;
             final user = client.auth.currentUser;
             if (user == null) return <Map<String, dynamic>>[];
-            final rows = await client
-                .from('notifications')
-                .select('*')
-                .or('user_id.eq.${user.id},recipient_id.eq.${user.id}')
-                .order('created_at', ascending: false)
-                .limit(20);
-            return List<Map<String, dynamic>>.from(rows as List);
+            List<dynamic> rows;
+            try {
+              rows = await client
+                  .from('notifications')
+                  .select('*')
+                  .or('user_id.eq.${user.id},recipient_id.eq.${user.id}')
+                  .order('created_at', ascending: false)
+                  .limit(20);
+            } catch (_) {
+              rows = await client
+                  .from('notifications')
+                  .select('*')
+                  .eq('recipient_id', user.id)
+                  .order('created_at', ascending: false)
+                  .limit(20);
+            }
+            return List<Map<String, dynamic>>.from(rows);
           } catch (_) {
             return <Map<String, dynamic>>[];
           }
