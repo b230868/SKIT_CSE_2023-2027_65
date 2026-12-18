@@ -1,0 +1,3 @@
+participant_id,role,task_completion_pct,avg_task_seconds,q1,q2,q3,q4,q5,q6,q7,q8,q9,q10,notes
+# Example row format (replace with real pilot responses before running compute_sus_metrics.py):
+# P01,student,100,95,4,2,5,1,4,2,5,1,4,2,Completed apply + geo log + ITR submission
