@@ -9,7 +9,7 @@
     "build": "tsc",
     "typecheck": "tsc --noEmit",
     "prisma:generate": "prisma generate",
-    "test": "node -e \"console.log('No tests configured')\""
+    "test": "tsx --test tests/*.test.ts"
   },
   "keywords": [],
   "author": "",

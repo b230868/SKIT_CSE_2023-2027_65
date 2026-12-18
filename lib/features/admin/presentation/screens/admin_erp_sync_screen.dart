@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../../core/network/api_client.dart';
 import '../../../../core/theme.dart';
 import '../../../../core/utils.dart';
 import '../../../../core/widgets/empty_state_widget.dart';
@@ -62,13 +64,52 @@ class _AdminErpSyncScreenState extends State<AdminErpSyncScreen> {
     setState(() => _isSyncing = true);
 
     try {
+      final useBackend =
+          dotenv.isInitialized && dotenv.env['USE_BACKEND_API'] == 'true';
+      final now = DateTime.now();
+
+      if (useBackend) {
+        try {
+          final resp = await ApiClient().post('/erp/auto-sync', body: {});
+          final data = (resp is Map && resp['data'] is Map)
+              ? Map<String, dynamic>.from(resp['data'] as Map)
+              : <String, dynamic>{};
+          final newlySynced = (data['newlySynced'] as num?)?.toInt() ?? 0;
+          final alreadySynced = (data['alreadySynced'] as num?)?.toInt() ?? 0;
+          final totalSynced = newlySynced + alreadySynced;
+
+          if (!mounted) return;
+          setState(() {
+            _lastSyncTime = now;
+            _syncHistory.insert(0, {
+              'batch_id':
+                  'ERP-API-${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}-${now.minute.toString().padLeft(2, '0')}',
+              'timestamp': now,
+              'records_count': totalSynced,
+              'status': 'SUCCESS',
+              'endpoint': '${ApiClient().baseUrl}/erp/auto-sync',
+              'message':
+                  data['message']?.toString() ??
+                  'Synchronized $newlySynced new record(s) ($alreadySynced already synced).',
+            });
+            _isSyncing = false;
+          });
+          showSnack(
+            context,
+            'Backend ERP sync completed ($newlySynced newly synced).',
+          );
+          return;
+        } catch (_) {
+          // Fall back to direct Supabase erp_sync_logs synchronization below.
+        }
+      }
+
       final client = Supabase.instance.client;
       final evalRows = await client
           .from('evaluations')
           .select('id, internship_id, student_id, total_score, grade, status')
           .inFilter('status', ['verified', 'completed', 'approved']);
       final verified = List<Map<String, dynamic>>.from(evalRows as List);
-      final now = DateTime.now();
 
       for (final ev in verified) {
         try {
