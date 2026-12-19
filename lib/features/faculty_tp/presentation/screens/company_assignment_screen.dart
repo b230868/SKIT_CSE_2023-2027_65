@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../data/models/company_assignment_model.dart';
 import '../../data/repositories/company_assignment_repository.dart';

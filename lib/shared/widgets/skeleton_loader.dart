@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Pure Flutter skeleton shimmer effect for loading states.
 /// Requires zero external dependencies.

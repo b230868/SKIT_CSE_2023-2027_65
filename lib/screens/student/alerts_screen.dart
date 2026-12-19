@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../models/notification_models.dart';
 import '../../services/notification_cache_service.dart';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import '../../features/auth/models/app_user.dart';
 import '../../features/auth/presentation/profile_screen.dart';
 import '../../features/internship/presentation/internship_list_screen.dart';
