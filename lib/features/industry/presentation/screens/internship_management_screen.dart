@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:prashikshan/core/widgets/status_chip.dart';
 import 'package:prashikshan/features/industry/data/models/industry_internship_model.dart';
 import 'package:prashikshan/features/industry/data/services/industry_service.dart';
