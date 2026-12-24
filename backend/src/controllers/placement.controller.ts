@@ -19,6 +19,14 @@ function isStaffOrTp(role?: string): boolean {
   return role === "tp_officer" || role === "admin";
 }
 
+function isQueryResponder(role?: string): boolean {
+  return (
+    role === "tp_officer" ||
+    role === "admin" ||
+    role === "faculty_mentor"
+  );
+}
+
 function defaultTitleFor(companyName: string, opportunityType: string): string {
   const labelMap: Record<string, string> = {
     internship: "Internship Opportunity",
@@ -105,6 +113,11 @@ export class PlacementController {
 
   static async getDashboardSummary(_req: Request, res: Response, next: NextFunction) {
     try {
+      await prisma.$executeRaw`
+        DELETE FROM public.student_queries
+        WHERE status = 'answered'
+          AND COALESCE(answered_at, last_reply_at, updated_at, created_at) <= NOW() - INTERVAL '15 days'
+      `;
       const rows = await prisma.$queryRaw<{ summary: any }[]>`
         SELECT public.get_tp_dashboard_summary() AS summary
       `;
@@ -541,9 +554,19 @@ export class PlacementController {
       if (!user) throw ApiError.unauthorized();
 
       const { status, category, branch, company, notice_id } = req.query;
-      const conditions: Prisma.Sql[] = [Prisma.sql`1 = 1`];
 
-      if (!isStaffOrTp(user.role)) {
+      // Auto-delete answered queries 15 days after being answered
+      await prisma.$executeRaw`
+        DELETE FROM public.student_queries
+        WHERE status = 'answered'
+          AND COALESCE(answered_at, last_reply_at, updated_at, created_at) <= NOW() - INTERVAL '15 days'
+      `;
+
+      const conditions: Prisma.Sql[] = [
+        Prisma.sql`NOT (q.status = 'answered' AND COALESCE(q.answered_at, q.last_reply_at, q.updated_at, q.created_at) <= NOW() - INTERVAL '15 days')`,
+      ];
+
+      if (!isQueryResponder(user.role)) {
         conditions.push(Prisma.sql`q.student_id = ${user.profileId}::uuid`);
       }
 
@@ -666,7 +689,7 @@ export class PlacementController {
       if (queryRows.length === 0) throw ApiError.notFound("Query not found");
       const query = queryRows[0];
 
-      if (!isStaffOrTp(user.role) && query.student_id !== user.profileId) {
+      if (!isQueryResponder(user.role) && query.student_id !== user.profileId) {
         throw ApiError.forbidden("You do not have access to reply to this query");
       }
 
@@ -683,6 +706,20 @@ export class PlacementController {
         RETURNING *
       `;
 
+      if (isQueryResponder(user.role)) {
+        await prisma.$executeRaw`
+          UPDATE public.student_queries
+          SET
+            status = CASE WHEN status = 'closed' THEN 'closed' ELSE 'answered' END,
+            answered_at = CASE WHEN status = 'closed' THEN answered_at ELSE COALESCE(answered_at, NOW()) END,
+            has_unread_reply = true,
+            is_read_by_tp = true,
+            last_reply_at = NOW(),
+            updated_at = NOW()
+          WHERE id = ${id}::uuid
+        `;
+      }
+
       return sendSuccess(res, rows[0], { statusCode: 201 });
     } catch (error) {
       next(error);
@@ -697,7 +734,15 @@ export class PlacementController {
       const parsed = updateQueryStatusSchema.parse(req.body);
       const rows = await prisma.$queryRaw<any[]>`
         UPDATE public.student_queries
-        SET status = ${parsed.status}, is_read_by_tp = true, updated_at = NOW()
+        SET
+          status = ${parsed.status},
+          answered_at = CASE
+            WHEN ${parsed.status} = 'answered' THEN COALESCE(answered_at, NOW())
+            WHEN ${parsed.status} = 'open' THEN NULL
+            ELSE answered_at
+          END,
+          is_read_by_tp = true,
+          updated_at = NOW()
         WHERE id = ${id}::uuid
         RETURNING *
       `;

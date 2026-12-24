@@ -379,6 +379,7 @@ class StudentQuery {
   final bool hasUnreadReply;
   final bool isReadByTp;
   final DateTime? lastReplyAt;
+  final DateTime? answeredAt;
   final DateTime createdAt;
   final List<StudentQueryReply> replies;
 
@@ -397,9 +398,39 @@ class StudentQuery {
     this.hasUnreadReply = false,
     this.isReadByTp = false,
     this.lastReplyAt,
+    this.answeredAt,
     required this.createdAt,
     this.replies = const [],
   });
+
+  static const int answeredRetentionDays = 15;
+
+  /// Effective timestamp used to determine when an answered query expires.
+  DateTime? get effectiveAnsweredAt {
+    if (status != QueryStatus.answered) return null;
+    return answeredAt ?? lastReplyAt ?? createdAt;
+  }
+
+  /// True once an answered query has reached its 15-day auto-deletion window.
+  bool isExpiredAnswered({DateTime? now}) {
+    final anchor = effectiveAnsweredAt;
+    if (anchor == null) return false;
+    final ref = now ?? DateTime.now();
+    return !ref.isBefore(
+      anchor.add(const Duration(days: answeredRetentionDays)),
+    );
+  }
+
+  /// Remaining whole days before an answered query is auto-deleted.
+  int? daysUntilAutoDelete({DateTime? now}) {
+    final anchor = effectiveAnsweredAt;
+    if (anchor == null) return null;
+    final ref = now ?? DateTime.now();
+    final expiresAt = anchor.add(const Duration(days: answeredRetentionDays));
+    final diffHours = expiresAt.difference(ref).inHours;
+    if (diffHours <= 0) return 0;
+    return (diffHours / 24).ceil();
+  }
 
   factory StudentQuery.fromMap(
     Map<String, dynamic> m, {
@@ -439,6 +470,9 @@ class StudentQuery {
       isReadByTp: m['is_read_by_tp'] as bool? ?? false,
       lastReplyAt: m['last_reply_at'] != null
           ? DateTime.tryParse(m['last_reply_at'].toString())?.toLocal()
+          : null,
+      answeredAt: m['answered_at'] != null
+          ? DateTime.tryParse(m['answered_at'].toString())?.toLocal()
           : null,
       createdAt: m['created_at'] != null
           ? DateTime.tryParse(m['created_at'].toString())?.toLocal() ?? DateTime.now()

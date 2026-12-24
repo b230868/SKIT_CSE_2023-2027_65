@@ -1217,17 +1217,26 @@ class _StudentPlacementsHubScreenState extends State<StudentPlacementsHubScreen>
                         overflow: TextOverflow.ellipsis,
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        '${fmtDate(q.createdAt)} · ${q.replies.length} repl${q.replies.length == 1 ? 'y' : 'ies'}${q.hasUnreadReply ? ' · New reply' : ''}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: q.hasUnreadReply
-                              ? FontWeight.w700
-                              : FontWeight.normal,
-                          color: q.hasUnreadReply
-                              ? const Color(0xFFB45309)
-                              : AppTheme.slateMuted,
-                        ),
+                      Builder(
+                        builder: (_) {
+                          final daysLeft = q.daysUntilAutoDelete();
+                          final retention = q.status == QueryStatus.answered &&
+                                  daysLeft != null
+                              ? ' · Auto-deletes in ${daysLeft}d'
+                              : '';
+                          return Text(
+                            '${fmtDate(q.createdAt)} · ${q.replies.length} repl${q.replies.length == 1 ? 'y' : 'ies'}${q.hasUnreadReply ? ' · New reply' : ''}$retention',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: q.hasUnreadReply
+                                  ? FontWeight.w700
+                                  : FontWeight.normal,
+                              color: q.hasUnreadReply
+                                  ? const Color(0xFFB45309)
+                                  : AppTheme.slateMuted,
+                            ),
+                          );
+                        },
                       ),
                     ],
                   ),

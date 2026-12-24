@@ -6,6 +6,7 @@ import '../../features/faculty_tp/presentation/screens/student_detail_screen.dar
 import '../../features/internship/presentation/internship_detail_screen.dart';
 import '../../features/placement/presentation/screens/placement_notice_detail_screen.dart';
 import '../../features/placement/presentation/screens/student_placements_hub_screen.dart';
+import '../../features/placement/presentation/screens/tp_queries_faqs_screen.dart';
 import '../../features/student/presentation/student_application_detail_screen.dart';
 import '../../models/notification_models.dart';
 import '../../services/notification_service.dart';
@@ -93,9 +94,20 @@ class _NotificationScreenState extends State<NotificationScreen> {
     }
 
     if (n.type == 'query' || n.queryId != null) {
+      UserProfile? profile;
+      try {
+        profile = await AuthService().getCurrentUserProfile();
+      } catch (_) {}
+      if (!mounted) return;
+      final isStaff =
+          profile?.role == AppRole.facultyMentor ||
+          profile?.role == AppRole.tpOfficer ||
+          profile?.role == AppRole.admin;
       await Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => const StudentPlacementsHubScreen(initialTabIndex: 1),
+          builder: (_) => isStaff
+              ? const TpQueriesFaqsScreen(initialTabIndex: 0)
+              : const StudentPlacementsHubScreen(initialTabIndex: 1),
         ),
       );
       return;

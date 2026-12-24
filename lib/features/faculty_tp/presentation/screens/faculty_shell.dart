@@ -6,6 +6,7 @@ import '../../../approval/presentation/screens/approval_list_screen.dart';
 import '../../../auth/models/app_user.dart';
 import '../../../auth/presentation/profile_screen.dart';
 import '../../../faculty_reports/presentation/screens/faculty_reports_screen.dart';
+import '../../../placement/presentation/screens/tp_queries_faqs_screen.dart';
 import 'faculty_dashboard_screen.dart';
 import 'student_monitoring_screen.dart';
 
@@ -53,6 +54,12 @@ class _FacultyShellState extends State<FacultyShell> {
           icon: Icons.fact_check_outlined,
           selectedIcon: Icons.fact_check,
           label: 'Approvals',
+        ),
+        const NavigationShellTab(
+          screen: TpQueriesFaqsScreen(initialTabIndex: 0),
+          icon: Icons.question_answer_outlined,
+          selectedIcon: Icons.question_answer,
+          label: 'Queries',
         ),
         const NavigationShellTab(
           screen: FacultyReportsScreen(),
