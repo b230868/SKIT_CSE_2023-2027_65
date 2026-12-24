@@ -59,7 +59,7 @@ router.post("/queries", PlacementController.createQuery);
 router.post("/queries/:id/replies", PlacementController.addQueryReply);
 router.patch(
   "/queries/:id/status",
-  requireRole(["tp_officer", "admin"]),
+  requireRole(["tp_officer", "admin", "faculty_mentor"]),
   PlacementController.updateQueryStatus
 );
 

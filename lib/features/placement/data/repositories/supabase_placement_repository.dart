@@ -197,6 +197,7 @@ class SupabasePlacementRepository implements PlacementRepository {
   @override
   Future<TpPlacementSummary> getDashboardSummary() async {
     final client = await _authedClient();
+    await _purgeExpiredAnsweredQueries(client);
     try {
       final res = await client.rpc('get_tp_dashboard_summary');
       if (res is Map) {
@@ -225,10 +226,36 @@ class SupabasePlacementRepository implements PlacementRepository {
       closingSoon: notices.where((n) => n.isClosingSoon).length,
       pendingNocRequests: nocs.where((n) => n.status == 'pending').length,
       unansweredQueries: queries
-          .where((q) => q.status == QueryStatus.open || (q.status != QueryStatus.closed && !q.isReadByTp))
+          .where(
+            (q) =>
+                q.status == QueryStatus.open ||
+                (q.status != QueryStatus.closed &&
+                    q.status != QueryStatus.answered &&
+                    !q.isReadByTp),
+          )
           .length,
       activeFaqs: faqs.length,
     );
+  }
+
+  Future<void> _purgeExpiredAnsweredQueries(SupabaseClient client) async {
+    try {
+      await client.rpc('cleanup_expired_answered_queries');
+      return;
+    } catch (_) {}
+
+    // Fallback cleanup if the RPC has not yet been applied
+    try {
+      final cutoff = DateTime.now()
+          .toUtc()
+          .subtract(const Duration(days: StudentQuery.answeredRetentionDays))
+          .toIso8601String();
+      await client
+          .from('student_queries')
+          .delete()
+          .eq('status', 'answered')
+          .lte('last_reply_at', cutoff);
+    } catch (_) {}
   }
 
   @override
@@ -647,6 +674,8 @@ class SupabasePlacementRepository implements PlacementRepository {
     final client = await _authedClient();
     final uid = client.auth.currentUser?.id;
 
+    await _purgeExpiredAnsweredQueries(client);
+
     var query = client.from('student_queries').select('''
       *,
       placement_notices ( title, company_name ),
@@ -716,7 +745,7 @@ class SupabasePlacementRepository implements PlacementRepository {
         studentRollNumber: sProf?['enrollment_no']?.toString(),
         replies: replies,
       );
-    }).toList();
+    }).where((q) => !q.isExpiredAnswered()).toList();
   }
 
   @override
@@ -800,17 +829,69 @@ class SupabasePlacementRepository implements PlacementRepository {
       _rethrowFriendlySchemaError(e, 'student_query_replies');
     }
 
+    final normalizedRole = senderRole.trim().toLowerCase();
+    final isStaff =
+        normalizedRole == 'tp_officer' ||
+        normalizedRole == 'tnp' ||
+        normalizedRole == 'admin' ||
+        normalizedRole == 'faculty' ||
+        normalizedRole == 'faculty_mentor';
+    if (isStaff) {
+      final nowIso = DateTime.now().toUtc().toIso8601String();
+      try {
+        await client
+            .from('student_queries')
+            .update({
+              'status': 'answered',
+              'answered_at': nowIso,
+              'has_unread_reply': true,
+              'is_read_by_tp': true,
+              'last_reply_at': nowIso,
+              'updated_at': nowIso,
+            })
+            .eq('id', queryId)
+            .neq('status', 'closed');
+      } catch (_) {
+        // Retry without answered_at in case migration hasn't run yet
+        try {
+          await client
+              .from('student_queries')
+              .update({
+                'status': 'answered',
+                'has_unread_reply': true,
+                'is_read_by_tp': true,
+                'last_reply_at': nowIso,
+                'updated_at': nowIso,
+              })
+              .eq('id', queryId)
+              .neq('status', 'closed');
+        } catch (_) {}
+      }
+    }
+
     return StudentQueryReply.fromMap(inserted);
   }
 
   @override
   Future<void> updateQueryStatus(String queryId, QueryStatus status) async {
     final client = await _authedClient();
-    await client.from('student_queries').update({
+    final nowIso = DateTime.now().toUtc().toIso8601String();
+    final payload = <String, dynamic>{
       'status': status.value,
       'is_read_by_tp': true,
-      'updated_at': DateTime.now().toUtc().toIso8601String(),
-    }).eq('id', queryId);
+      'updated_at': nowIso,
+    };
+    if (status == QueryStatus.answered) {
+      payload['answered_at'] = nowIso;
+    } else if (status == QueryStatus.open) {
+      payload['answered_at'] = null;
+    }
+    try {
+      await client.from('student_queries').update(payload).eq('id', queryId);
+    } catch (_) {
+      payload.remove('answered_at');
+      await client.from('student_queries').update(payload).eq('id', queryId);
+    }
   }
 
   @override

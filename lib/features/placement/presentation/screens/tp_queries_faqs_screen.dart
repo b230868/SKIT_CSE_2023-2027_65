@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/auth/auth_service.dart';
 import '../../../../core/theme.dart';
 import '../../../../core/utils.dart';
 import '../../../../core/widgets/empty_state_widget.dart';
@@ -23,6 +24,7 @@ class _TpQueriesFaqsScreenState extends State<TpQueriesFaqsScreen>
   List<StudentQuery> _queries = [];
   List<TpFaq> _faqs = [];
   List<String> _branches = [];
+  String _senderRole = 'tp_officer';
   bool _loading = true;
   String? _error;
 
@@ -59,16 +61,24 @@ class _TpQueriesFaqsScreenState extends State<TpQueriesFaqsScreen>
       _error = null;
     });
     try {
+      final profileFuture = AuthService().getCurrentUserProfile().catchError((_) => null);
       final results = await Future.wait([
         _repo.getQueries(tpView: true),
         _repo.getFaqs(includeInactive: true),
         _repo.getAvailableBranches(),
       ]);
+      final profile = await profileFuture;
       if (!mounted) return;
+      final resolvedRole = switch (profile?.role) {
+        AppRole.facultyMentor => 'faculty_mentor',
+        AppRole.admin => 'admin',
+        _ => 'tp_officer',
+      };
       setState(() {
         _queries = results[0] as List<StudentQuery>;
         _faqs = results[1] as List<TpFaq>;
         _branches = results[2] as List<String>;
+        _senderRole = resolvedRole;
         _loading = false;
       });
     } catch (e) {
@@ -181,6 +191,16 @@ class _TpQueriesFaqsScreenState extends State<TpQueriesFaqsScreen>
                                 color: AppTheme.slateMuted,
                               ),
                             ),
+                            if (current.status == QueryStatus.answered &&
+                                current.daysUntilAutoDelete() != null)
+                              Text(
+                                'Answered · Auto-deletes in ${current.daysUntilAutoDelete()}d',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFFB45309),
+                                ),
+                              ),
                           ],
                         ),
                       ),
@@ -361,7 +381,7 @@ class _TpQueriesFaqsScreenState extends State<TpQueriesFaqsScreen>
                                   final reply = await _repo.addQueryReply(
                                     queryId: current.id,
                                     message: msg,
-                                    senderRole: 'tp_officer',
+                                    senderRole: _senderRole,
                                   );
                                   replyCtrl.clear();
                                   setModalState(() {
@@ -376,7 +396,11 @@ class _TpQueriesFaqsScreenState extends State<TpQueriesFaqsScreen>
                                       companyName: current.companyName,
                                       category: current.category,
                                       question: current.question,
-                                      status: QueryStatus.answered,
+                                      status: current.status == QueryStatus.closed
+                                          ? QueryStatus.closed
+                                          : QueryStatus.answered,
+                                      answeredAt: current.answeredAt ?? DateTime.now(),
+                                      lastReplyAt: DateTime.now(),
                                       createdAt: current.createdAt,
                                       replies: [...current.replies, reply],
                                     );
@@ -740,6 +764,24 @@ class _TpQueriesFaqsScreenState extends State<TpQueriesFaqsScreen>
           ),
         ),
         const Divider(height: 1),
+        Container(
+          width: double.infinity,
+          color: const Color(0xFFF8FAFC),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            children: const [
+              Icon(Icons.auto_delete_outlined, size: 15, color: AppTheme.slateMuted),
+              SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Answered queries are automatically deleted 15 days after being answered.',
+                  style: TextStyle(fontSize: 11, color: AppTheme.slateMuted),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const Divider(height: 1),
         Expanded(
           child: list.isEmpty
               ? const EmptyStateWidget(
@@ -811,12 +853,21 @@ class _TpQueriesFaqsScreenState extends State<TpQueriesFaqsScreen>
                                 style: const TextStyle(fontSize: 13, color: AppTheme.ink),
                               ),
                               const SizedBox(height: 6),
-                              Text(
-                                '${fmtDate(item.createdAt)} · ${item.replies.length} repl${item.replies.length == 1 ? 'y' : 'ies'}',
-                                style: const TextStyle(
-                                  fontSize: 11,
-                                  color: AppTheme.slateMuted,
-                                ),
+                              Builder(
+                                builder: (_) {
+                                  final daysLeft = item.daysUntilAutoDelete();
+                                  final retention = item.status == QueryStatus.answered &&
+                                          daysLeft != null
+                                      ? ' · Auto-deletes in ${daysLeft}d'
+                                      : '';
+                                  return Text(
+                                    '${fmtDate(item.createdAt)} · ${item.replies.length} repl${item.replies.length == 1 ? 'y' : 'ies'}$retention',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: AppTheme.slateMuted,
+                                    ),
+                                  );
+                                },
                               ),
                             ],
                           ),
@@ -851,6 +902,24 @@ class _TpQueriesFaqsScreenState extends State<TpQueriesFaqsScreen>
                     )
                   : null,
             ),
+          ),
+        ),
+        const Divider(height: 1),
+        Container(
+          width: double.infinity,
+          color: const Color(0xFFF8FAFC),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Row(
+            children: const [
+              Icon(Icons.auto_delete_outlined, size: 15, color: AppTheme.slateMuted),
+              SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Answered queries are automatically deleted 15 days after being answered.',
+                  style: TextStyle(fontSize: 11, color: AppTheme.slateMuted),
+                ),
+              ),
+            ],
           ),
         ),
         const Divider(height: 1),
