@@ -59,6 +59,7 @@ BEGIN
         email = COALESCE(NULLIF(EXCLUDED.email, ''), public.profiles.email),
         enrollment_no = COALESCE(EXCLUDED.enrollment_no, public.profiles.enrollment_no),
         branch = COALESCE(EXCLUDED.branch, public.profiles.branch),
+        department = COALESCE(EXCLUDED.department, public.profiles.department),
         phone = COALESCE(EXCLUDED.phone, public.profiles.phone),
         updated_at = now()
     \$dyn\$
@@ -68,7 +69,7 @@ BEGIN
       NEW.email,
       v_role_normalized,
       NULLIF(TRIM(NEW.raw_user_meta_data->>'enrollment_no'), ''),
-      NULLIF(TRIM(NEW.raw_user_meta_data->>'branch'), ''),
+      NULLIF(TRIM(COALESCE(NEW.raw_user_meta_data->>'department', NEW.raw_user_meta_data->>'branch', '')), ''),
       NULLIF(TRIM(NEW.raw_user_meta_data->>'phone'), '');
   EXCEPTION WHEN OTHERS THEN
     BEGIN
@@ -142,7 +143,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
     'faculty': 'Faculty',
     'industry': 'Industry mentor',
   };
-  static const _branches = ['CSE', 'IT', 'ECE', 'EE', 'ME', 'CE', 'Other'];
+  static const _branches = ['CSE', 'IT', 'ECE', 'EE', 'ME', 'CE', 'AI & DS', 'Other'];
 
   final _formKey = GlobalKey<FormState>();
   final _name = TextEditingController();
@@ -252,6 +253,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
     try {
       final isStudent = _role == 'student';
+      final isFaculty = _role == 'faculty' || _role == 'faculty_mentor';
       final isIndustry = _role == 'industry' || _role == 'industry_supervisor';
       final res = await _auth.register(
         email: trimmedEmail,
@@ -259,7 +261,8 @@ class _RegisterScreenState extends State<RegisterScreen> {
         fullName: _name.text.trim(),
         role: _role,
         enrollmentNo: isStudent ? _enrollment.text.trim() : null,
-        branch: isStudent ? _branch : null,
+        branch: (isStudent || isFaculty) ? _branch : null,
+        department: (isStudent || isFaculty) ? _branch : null,
         phone: _phone.text.trim().isEmpty ? null : _phone.text.trim(),
         companyName: isIndustry ? _company.text.trim() : null,
       );
@@ -563,6 +566,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
   @override
   Widget build(BuildContext context) {
     final isStudent = _role == 'student';
+    final isFaculty = _role == 'faculty' || _role == 'faculty_mentor';
     final isIndustry = _role == 'industry' || _role == 'industry_supervisor';
     return Scaffold(
       appBar: AppBar(title: const Text('Create account')),
@@ -636,13 +640,19 @@ class _RegisterScreenState extends State<RegisterScreen> {
                             ? 'Enter your enrollment number'
                             : null,
                       ),
+                    ],
+                    if (isStudent || isFaculty)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 14),
                         child: DropdownButtonFormField<String>(
                           initialValue: _branch,
-                          decoration: const InputDecoration(
-                            labelText: 'Branch',
-                            prefixIcon: Icon(Icons.school_outlined),
+                          decoration: InputDecoration(
+                            labelText: isFaculty ? 'Department' : 'Branch',
+                            prefixIcon: Icon(
+                              isFaculty
+                                  ? Icons.account_balance_outlined
+                                  : Icons.school_outlined,
+                            ),
                           ),
                           items: _branches
                               .map(
@@ -651,11 +661,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
                               )
                               .toList(),
                           onChanged: (v) => setState(() => _branch = v),
-                          validator: (v) =>
-                              v == null ? 'Select your branch' : null,
+                          validator: (v) => v == null
+                              ? (isFaculty
+                                    ? 'Select your department'
+                                    : 'Select your branch')
+                              : null,
                         ),
                       ),
-                    ],
                     if (isIndustry) ...[
                       AppTextField(
                         controller: _company,

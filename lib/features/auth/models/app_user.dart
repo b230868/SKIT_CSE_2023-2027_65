@@ -10,6 +10,8 @@ class AppUser {
   final String? phone;
   final String? designation;
 
+  String? get department => branch;
+
   const AppUser({
     required this.id,
     required this.fullName,
@@ -22,13 +24,19 @@ class AppUser {
   });
 
   factory AppUser.fromMap(Map<String, dynamic> map, {required String email}) {
+    final rawBranch = map['branch']?.toString().trim();
+    final rawDept = map['department']?.toString().trim();
+    final resolvedDept = (rawBranch != null && rawBranch.isNotEmpty)
+        ? rawBranch
+        : (rawDept != null && rawDept.isNotEmpty ? rawDept : null);
+
     return AppUser(
       id: map['id'] as String,
       fullName: (map['full_name'] ?? '') as String,
       email: email,
       role: (map['role'] ?? 'student') as String,
       enrollmentNo: map['enrollment_no'] as String?,
-      branch: map['branch'] as String?,
+      branch: resolvedDept,
       phone: map['phone'] as String?,
       designation: map['designation'] as String?,
     );

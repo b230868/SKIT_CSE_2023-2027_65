@@ -207,6 +207,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   Widget build(BuildContext context) {
     final u = widget.user;
     final isStudent = u.role == 'student';
+    final isFaculty = u.isFaculty;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Scaffold(
       appBar: AppBar(title: const Text('Profile')),
@@ -300,10 +301,39 @@ class _ProfileScreenState extends State<ProfileScreen> {
                         label: 'Enrollment number',
                         icon: Icons.numbers,
                       ),
+                    ],
+                    if (isStudent || isFaculty) ...[
                       AppTextField(
                         controller: _branch,
-                        label: 'Branch',
-                        icon: Icons.school_outlined,
+                        label: isFaculty ? 'Department' : 'Branch',
+                        icon: isFaculty
+                            ? Icons.account_balance_outlined
+                            : Icons.school_outlined,
+                        validator: isFaculty
+                            ? (v) => (v == null || v.trim().isEmpty)
+                                  ? 'Enter your department (e.g. CSE, ME, ECE)'
+                                  : null
+                            : null,
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 14),
+                        child: Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: const ['CSE', 'IT', 'ECE', 'EE', 'ME', 'CE', 'AI & DS']
+                              .map(
+                                (dept) => ActionChip(
+                                  label: Text(
+                                    dept,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                  onPressed: () {
+                                    setState(() => _branch.text = dept);
+                                  },
+                                ),
+                              )
+                              .toList(),
+                        ),
                       ),
                     ],
                     AppTextField(
