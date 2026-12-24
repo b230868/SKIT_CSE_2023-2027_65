@@ -2,12 +2,16 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/auth/auth_service.dart';
+import '../../../../core/utils.dart';
 import '../../../approval/domain/entities/approval_review_stage.dart';
 import '../../../approval/domain/entities/approval_status.dart';
 import '../../../approval/presentation/screens/approval_list_screen.dart';
 import '../../../approval/presentation/screens/faculty_approval_dashboard_screen.dart';
 import '../../../approval/presentation/screens/tp_approval_dashboard_screen.dart';
 import '../../../faculty_reports/presentation/screens/faculty_reports_screen.dart';
+import '../../../placement/data/models/placement_models.dart';
+import '../../../placement/data/services/placement_repository_provider.dart';
+import '../../../placement/presentation/screens/tp_queries_faqs_screen.dart';
 import '../../../../screens/student/notification_screen.dart';
 import 'student_monitoring_screen.dart';
 import 'tp_dashboard_screen.dart';
@@ -28,8 +32,10 @@ class FacultyDashboardScreen extends StatefulWidget {
 
 class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
   late final FacultyDashboardService _service;
+  final _placementRepo = PlacementRepositoryProvider.instance;
 
   DashboardStatistics? _statistics;
+  TpPlacementSummary _placementSummary = const TpPlacementSummary();
   UserProfile? _currentProfile;
   bool _isLoading = true;
   String? _error;
@@ -61,12 +67,17 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
           : ApprovalReviewStage.faculty;
 
       final statistics = await _service.loadStatistics(stage: stage);
+      TpPlacementSummary placementSummary = const TpPlacementSummary();
+      try {
+        placementSummary = await _placementRepo.getDashboardSummary();
+      } catch (_) {}
 
       if (!mounted) return;
 
       setState(() {
         _currentProfile = profile;
         _statistics = statistics;
+        _placementSummary = placementSummary;
         _isLoading = false;
       });
     } catch (e) {
@@ -88,6 +99,104 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
         _error = message;
         _isLoading = false;
       });
+    }
+  }
+
+  Future<void> _promptSetDepartment() async {
+    const depts = ['CSE', 'IT', 'ECE', 'EE', 'ME', 'CE', 'AI & DS', 'Other'];
+    String? selected;
+    bool saving = false;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Select Your Department'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Choose your department so only students from your department are allotted to you.',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: selected,
+                decoration: const InputDecoration(
+                  labelText: 'Department *',
+                  border: OutlineInputBorder(),
+                ),
+                items: depts
+                    .map((d) => DropdownMenuItem(value: d, child: Text(d)))
+                    .toList(),
+                onChanged: saving
+                    ? null
+                    : (v) => setDialogState(() => selected = v),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.pop(ctx, false),
+              child: const Text('Later'),
+            ),
+            FilledButton(
+              onPressed: (selected == null || saving)
+                  ? null
+                  : () async {
+                      setDialogState(() => saving = true);
+                      try {
+                        final client = Supabase.instance.client;
+                        final uid = client.auth.currentUser?.id;
+                        if (uid != null) {
+                          try {
+                            await client.from('profiles').update({
+                              'branch': selected,
+                              'department': selected,
+                            }).eq('id', uid);
+                          } catch (_) {
+                            await client.from('profiles').update({
+                              'branch': selected,
+                            }).eq('id', uid);
+                          }
+                          try {
+                            await client.from('faculty_details').upsert({
+                              'user_id': uid,
+                              'department': selected,
+                            }, onConflict: 'user_id');
+                          } catch (_) {}
+                        }
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        setDialogState(() => saving = false);
+                        if (context.mounted) {
+                          showSnack(
+                            context,
+                            'Failed to save department: $e',
+                            error: true,
+                          );
+                        }
+                      }
+                    },
+              child: saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: Colors.white,
+                      ),
+                    )
+                  : const Text('Save Department'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (saved == true) {
+      await _loadDashboard();
     }
   }
 
@@ -254,6 +363,15 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
           const StudentMonitoringScreen(initialPendingApprovalsOnly: true),
         ),
       ),
+      DashboardStatItem(
+        title: 'Unanswered Queries',
+        value: _placementSummary.unansweredQueries,
+        icon: Icons.question_answer_outlined,
+        accentColor: Colors.deepOrange.shade700,
+        onTap: () => _openAndRefresh(
+          const TpQueriesFaqsScreen(initialTabIndex: 0),
+        ),
+      ),
     ];
 
     final scopeText =
@@ -311,6 +429,37 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
                 ],
               ),
 
+              if (_currentProfile?.role == AppRole.facultyMentor &&
+                  (_currentProfile?.department == null ||
+                      _currentProfile!.department!.trim().isEmpty)) ...[
+                const SizedBox(height: 12),
+                Card(
+                  color: Colors.blue.shade50,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: Colors.blue.shade200),
+                  ),
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.account_balance_outlined,
+                      color: Colors.blue.shade800,
+                    ),
+                    title: const Text(
+                      'Department not assigned yet',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: const Text(
+                      'Set your department (e.g. CSE, ME, ECE) so only your department students are allotted to you.',
+                    ),
+                    trailing: FilledButton(
+                      onPressed: _promptSetDepartment,
+                      child: const Text('Set Dept'),
+                    ),
+                    onTap: _promptSetDepartment,
+                  ),
+                ),
+              ],
+
               if (statistics.totalInternships == 0) ...[
                 const SizedBox(height: 12),
                 Card(
@@ -329,6 +478,42 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
                           ),
                         ),
                       ],
+                    ),
+                  ),
+                ),
+              ],
+
+              if (_placementSummary.unansweredQueries > 0) ...[
+                const SizedBox(height: 12),
+                Card(
+                  color: Colors.amber.shade50,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: Colors.amber.shade300),
+                  ),
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.mark_chat_unread_outlined,
+                      color: Colors.orange.shade800,
+                    ),
+                    title: Text(
+                      '${_placementSummary.unansweredQueries} unanswered student quer${_placementSummary.unansweredQueries == 1 ? 'y' : 'ies'}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: const Text(
+                      'Tap to answer student questions (answered queries auto-delete after 15 days).',
+                    ),
+                    trailing: FilledButton(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(84, 38),
+                      ),
+                      onPressed: () => _openAndRefresh(
+                        const TpQueriesFaqsScreen(initialTabIndex: 0),
+                      ),
+                      child: const Text('Answer'),
+                    ),
+                    onTap: () => _openAndRefresh(
+                      const TpQueriesFaqsScreen(initialTabIndex: 0),
                     ),
                   ),
                 ),
@@ -406,10 +591,28 @@ class _FacultyDashboardScreenState extends State<FacultyDashboardScreen> {
 
               const SizedBox(height: 12),
 
-              DashboardActionButton(
-                label: 'Reports & Analytics',
-                icon: Icons.bar_chart,
-                onPressed: () => _openAndRefresh(const FacultyReportsScreen()),
+              Row(
+                children: [
+                  Expanded(
+                    child: DashboardActionButton(
+                      label:
+                          'Student Queries (${_placementSummary.unansweredQueries})',
+                      icon: Icons.question_answer_outlined,
+                      onPressed: () => _openAndRefresh(
+                        const TpQueriesFaqsScreen(initialTabIndex: 0),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: DashboardActionButton(
+                      label: 'Reports & Analytics',
+                      icon: Icons.bar_chart,
+                      onPressed: () =>
+                          _openAndRefresh(const FacultyReportsScreen()),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

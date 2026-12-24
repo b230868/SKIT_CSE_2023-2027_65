@@ -7,6 +7,7 @@ import '../../../placement/presentation/screens/tp_noc_and_approvals_screen.dart
 import '../../../placement/presentation/screens/tp_notices_screen.dart';
 import '../../../placement/presentation/screens/tp_queries_faqs_screen.dart';
 import 'company_assignment_screen.dart';
+import 'mentor_allotment_screen.dart';
 import 'student_monitoring_screen.dart';
 import 'tp_dashboard_screen.dart';
 
@@ -150,6 +151,19 @@ class _TpMoreScreen extends StatelessWidget {
                     context,
                     MaterialPageRoute(
                       builder: (_) => const StudentMonitoringScreen(),
+                    ),
+                  ),
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.supervisor_account_outlined),
+                  title: const Text('Department Mentor Allotment'),
+                  subtitle: const Text('Allot students strictly to same-department faculty'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => const MentorAllotmentScreen(),
                     ),
                   ),
                 ),

@@ -180,15 +180,6 @@ class SupabaseFacultyDashboardRepository implements FacultyDashboardRepository {
         );
       }).toList();
 
-      // If department metadata on profiles/students didn't match anything and
-      // the faculty mentor has no explicit mentor assignments yet, avoid hiding
-      // all records with a blank 0/0/0 dashboard.
-      if (scopedInternships.isEmpty &&
-          scope.restricted &&
-          scope.assignedStudentIds.isEmpty) {
-        scopedInternships = internships;
-      }
-
       // Check pending faculty documents & unreviewed ITRs across scoped internships
       final Set<String> internshipsWithPendingDocs = {};
       final Set<String> internshipsWithPendingItrs = {};

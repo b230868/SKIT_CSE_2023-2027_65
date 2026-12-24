@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../core/auth/auth_service.dart';
 import '../../../../services/notification_service.dart';
+import '../../../faculty_tp/data/repositories/faculty_scope_resolver.dart';
 import '../../domain/entities/approval_review_stage.dart';
 import '../../domain/entities/approval_status.dart';
 import '../models/approval_request_model.dart';
@@ -235,6 +236,15 @@ class SupabaseApprovalRepository implements ApprovalRepository {
     ApprovalStatus? status,
     ApprovalReviewStage? stage,
   }) => _withAuthenticatedClient((client) async {
+    FacultyScope? scope;
+    try {
+      scope = await FacultyScopeResolver.resolve(client);
+    } on UnauthorizedException {
+      return [];
+    } catch (_) {
+      scope = null;
+    }
+
     final internships = await client
         .from('internships')
         .select('id, student_id, title, internship_title, company_name, status')
@@ -259,7 +269,7 @@ class SupabaseApprovalRepository implements ApprovalRepository {
       try {
         final studentRows = await client
             .from('students')
-            .select('id, user_id, roll_number')
+            .select('id, user_id, roll_number, department')
             .or(
               studentIds
                   .expand((id) => ['id.eq.$id', 'user_id.eq.$id'])
@@ -287,7 +297,7 @@ class SupabaseApprovalRepository implements ApprovalRepository {
     if (profileLookupIds.isNotEmpty) {
       final profiles = await client
           .from('profiles')
-          .select('id, full_name, enrollment_no')
+          .select('id, full_name, enrollment_no, department, branch')
           .inFilter('id', profileLookupIds);
       for (final profile in profiles as List) {
         final row = Map<String, dynamic>.from(profile as Map);
@@ -321,6 +331,24 @@ class SupabaseApprovalRepository implements ApprovalRepository {
           profileById[studentId] ??
           (userId != null ? profileById[userId] : null) ??
           const <String, dynamic>{};
+
+      if (scope != null && scope.restricted) {
+        final studentDept =
+            studentRow['department']?.toString() ??
+            profile['department']?.toString() ??
+            profile['branch']?.toString();
+        final inScope = FacultyScopeResolver.isStudentInScope(
+          scope: scope,
+          studentIdentifiers: [
+            studentId,
+            studentRow['id']?.toString(),
+            userId,
+          ],
+          studentDepartment: studentDept,
+        );
+        if (!inScope) continue;
+      }
+
       final reviews = reviewsByInternship[id] ?? const <ApprovalReviewModel>[];
       final facultyReviews = reviews
           .where((review) => review.reviewStage == 'faculty')

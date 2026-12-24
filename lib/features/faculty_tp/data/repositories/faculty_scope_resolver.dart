@@ -57,8 +57,9 @@ class FacultyScopeResolver {
       'electronics': 'ece',
       'electronics & communication': 'ece',
       'electronics and communication engineering': 'ece',
-      'ai': 'ai',
+    'artificial intelligence & data science': 'aids',
       'ai & ds': 'aids',
+      'ai and ds': 'aids',
       'aids': 'aids',
       'artificial intelligence': 'ai',
       'ds': 'ds',
@@ -197,7 +198,7 @@ class FacultyScopeResolver {
     final scopeDept = scope.department;
     if (scopeDept != null && scopeDept.isNotEmpty) {
       if (studentDepartment == null || studentDepartment.trim().isEmpty) {
-        return scope.assignedStudentIds.isEmpty;
+        return false;
       }
       return normalizeBranch(scopeDept) == normalizeBranch(studentDepartment);
     }

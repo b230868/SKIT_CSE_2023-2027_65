@@ -6,6 +6,7 @@ import '../../../../core/utils.dart';
 import '../../../../core/widgets/empty_state_widget.dart';
 import '../../../../core/widgets/kpi_metric_card.dart';
 import '../../../auth/models/app_user.dart';
+import '../../../faculty_tp/presentation/screens/mentor_allotment_screen.dart';
 import 'admin_affiliations_screen.dart';
 import 'admin_erp_sync_screen.dart';
 import 'admin_user_management_screen.dart';
@@ -357,6 +358,21 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                           onTap: () => Navigator.of(context).push(
                             MaterialPageRoute(
                               builder: (_) => const AdminUserManagementScreen(),
+                            ),
+                          ),
+                        ),
+                        const Divider(height: 1),
+                        ListTile(
+                          leading: const CircleAvatar(
+                            backgroundColor: Color(0xFFECFDF5),
+                            child: Icon(Icons.supervisor_account_outlined, color: Color(0xFF059669)),
+                          ),
+                          title: const Text('Department Mentor Allotment'),
+                          subtitle: const Text('Allot students strictly to faculty from their department'),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => Navigator.of(context).push(
+                            MaterialPageRoute(
+                              builder: (_) => const MentorAllotmentScreen(),
                             ),
                           ),
                         ),
