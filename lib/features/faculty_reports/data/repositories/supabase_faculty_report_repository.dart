@@ -173,12 +173,6 @@ class SupabaseFacultyReportRepository implements FacultyReportRepository {
         );
       }).toList();
 
-      if (scopedInternships.isEmpty &&
-          scope.restricted &&
-          scope.assignedStudentIds.isEmpty) {
-        scopedInternships = internships;
-      }
-
       int total = 0;
       int pending = 0;
       int underReview = 0;

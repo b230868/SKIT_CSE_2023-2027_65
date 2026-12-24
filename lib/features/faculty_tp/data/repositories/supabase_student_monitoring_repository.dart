@@ -151,14 +151,6 @@ class SupabaseStudentMonitoringRepository
         }
       }
 
-      if (scopedInternships.isEmpty &&
-          scope.restricted &&
-          scope.assignedStudentIds.isEmpty) {
-        for (final item in internshipList) {
-          scopedInternships.add(Map<String, dynamic>.from(item as Map));
-        }
-      }
-
       if (scopedInternships.isEmpty) return [];
 
       final internshipIds = scopedInternships

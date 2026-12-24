@@ -25,6 +25,7 @@ import '../../data/services/faculty_dashboard_service.dart';
 import '../../domain/entities/dashboard_statistics.dart';
 import '../widgets/dashboard_action_button.dart';
 import 'company_assignment_screen.dart';
+import 'mentor_allotment_screen.dart';
 
 class TpDashboardScreen extends StatefulWidget {
   const TpDashboardScreen({super.key});
@@ -407,6 +408,54 @@ class _TpDashboardScreenState extends State<TpDashboardScreen> {
               ),
               const SizedBox(height: 20),
 
+              if (_placementSummary.unansweredQueries > 0) ...[
+                Card(
+                  color: Colors.amber.shade50,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: Colors.amber.shade300),
+                  ),
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.mark_chat_unread_outlined,
+                      color: Colors.orange.shade800,
+                    ),
+                    title: Text(
+                      '${_placementSummary.unansweredQueries} unanswered student quer${_placementSummary.unansweredQueries == 1 ? 'y' : 'ies'}',
+                      style: const TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: const Text(
+                      'Open Queries & FAQs to reply. Answered queries auto-delete after 15 days.',
+                    ),
+                    trailing: FilledButton(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(96, 38),
+                      ),
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                const TpQueriesFaqsScreen(initialTabIndex: 0),
+                          ),
+                        ).then((_) => _loadDashboard());
+                      },
+                      child: const Text('Answer'),
+                    ),
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              const TpQueriesFaqsScreen(initialTabIndex: 0),
+                        ),
+                      ).then((_) => _loadDashboard());
+                    },
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
+
               Text(
                 'Placements & Communication',
                 style: Theme.of(context)
@@ -531,6 +580,18 @@ class _TpDashboardScreenState extends State<TpDashboardScreen> {
                           builder: (_) => const StudentMonitoringScreen(),
                         ),
                       );
+                    },
+                  ),
+                  DashboardActionButton(
+                    label: 'Mentor Allotment',
+                    icon: Icons.supervisor_account_outlined,
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const MentorAllotmentScreen(),
+                        ),
+                      ).then((_) => _loadDashboard());
                     },
                   ),
                   DashboardActionButton(

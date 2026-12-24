@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../features/faculty_tp/data/repositories/faculty_scope_resolver.dart';
 import '../features/internship/models/internship.dart';
 import '../models/notification_models.dart';
 import '../models/student_models.dart';
@@ -396,8 +397,33 @@ class NotificationService implements NotificationDataSource {
       return;
     } catch (_) {}
 
-    // Fallback when RPC is not deployed yet: find assigned mentors or faculty profiles.
+    // Fallback when RPC is not deployed yet: find assigned mentors or
+    // same-department faculty profiles (never cross-department faculty).
     final facultyIds = <String>{};
+    String? studentDept;
+    try {
+      final sRow = await db
+          .from('students')
+          .select('id, user_id, department')
+          .or('id.eq.$studentId,user_id.eq.$studentId')
+          .maybeSingle();
+      studentDept = sRow?['department']?.toString().trim();
+    } catch (_) {}
+    if (studentDept == null || studentDept.isEmpty) {
+      try {
+        final pRow = await db
+            .from('profiles')
+            .select('department, branch')
+            .eq('id', studentId)
+            .maybeSingle();
+        final pDept = pRow?['department']?.toString().trim();
+        final pBranch = pRow?['branch']?.toString().trim();
+        studentDept = (pDept != null && pDept.isNotEmpty) ? pDept : pBranch;
+      } catch (_) {}
+    }
+    final normalizedStudentDept =
+        FacultyScopeResolver.normalizeBranch(studentDept);
+
     try {
       final assigned = await db
           .from('faculty_mentor_assignments')
@@ -409,15 +435,25 @@ class NotificationService implements NotificationDataSource {
       }
     } catch (_) {}
 
-    if (facultyIds.isEmpty) {
+    if (facultyIds.isEmpty && normalizedStudentDept.isNotEmpty) {
       try {
         final facultyProfiles = await db
             .from('profiles')
-            .select('id, role')
+            .select('id, role, department, branch')
             .inFilter('role', ['faculty', 'faculty_mentor']);
         for (final r in facultyProfiles as List) {
-          final fid = (r as Map)['id']?.toString();
-          if (fid != null && fid.isNotEmpty && fid != studentId) {
+          final m = Map<String, dynamic>.from(r as Map);
+          final fid = m['id']?.toString();
+          final rawDept =
+              (m['department']?.toString().trim().isNotEmpty ?? false)
+                  ? m['department']?.toString()
+                  : m['branch']?.toString();
+          final normalizedFacultyDept =
+              FacultyScopeResolver.normalizeBranch(rawDept);
+          if (fid != null &&
+              fid.isNotEmpty &&
+              fid != studentId &&
+              normalizedFacultyDept == normalizedStudentDept) {
             facultyIds.add(fid);
           }
         }
