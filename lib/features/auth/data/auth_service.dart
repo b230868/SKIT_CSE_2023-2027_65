@@ -141,6 +141,7 @@ class AuthService {
     required String role,
     String? enrollmentNo,
     String? branch,
+    String? department,
     String? phone,
     String? companyName,
     String? emailRedirectTo,
@@ -152,11 +153,18 @@ class AuthService {
     }
     _isEmailActionInProgress = true;
     try {
+      final resolvedDept =
+          (department != null && department.trim().isNotEmpty)
+              ? department.trim()
+              : (branch != null && branch.trim().isNotEmpty
+                  ? branch.trim()
+                  : null);
       final rawData = {
         'full_name': fullName,
         'role': role,
         'enrollment_no': enrollmentNo,
-        'branch': branch,
+        'branch': resolvedDept,
+        'department': resolvedDept,
         'phone': phone,
         if (companyName != null && companyName.trim().isNotEmpty)
           'company_name': companyName.trim(),
@@ -245,12 +253,15 @@ class AuthService {
               : (metaRole == 'industry' || metaRole == 'industry_supervisor')
                   ? 'industry_supervisor'
                   : 'student';
+      final resolvedMetaDept =
+          (meta['department'] ?? meta['branch'])?.toString().trim();
       final fallback = {
         'id': user.id,
         'full_name': meta['full_name'] ?? '',
         'role': role,
         'enrollment_no': meta['enrollment_no'],
-        'branch': meta['branch'],
+        'branch': resolvedMetaDept,
+        'department': resolvedMetaDept,
         'phone': meta['phone'],
         'designation': meta['designation'],
       };
@@ -320,6 +331,7 @@ class AuthService {
       'full_name': fullName,
       'enrollment_no': enrollmentNo,
       'branch': branch,
+      'department': branch,
       'phone': phone,
     };
     if (designation != null) {
@@ -334,16 +346,39 @@ class AuthService {
           .select()
           .single();
     } catch (_) {
-      if (!updatePayload.containsKey('designation')) rethrow;
       final safePayload = Map<String, dynamic>.from(updatePayload)
         ..remove('designation');
-      data = await _client
-          .from('profiles')
-          .update(safePayload)
-          .eq('id', user.id)
-          .select()
-          .single();
+      try {
+        data = await _client
+            .from('profiles')
+            .update(safePayload)
+            .eq('id', user.id)
+            .select()
+            .single();
+      } catch (_) {
+        safePayload.remove('department');
+        data = await _client
+            .from('profiles')
+            .update(safePayload)
+            .eq('id', user.id)
+            .select()
+            .single();
+      }
     }
+
+    final roleStr = (data['role'] ?? '').toString().toLowerCase().trim();
+    final trimmedDept = branch?.trim();
+    if ((roleStr == 'faculty' || roleStr == 'faculty_mentor') &&
+        trimmedDept != null &&
+        trimmedDept.isNotEmpty) {
+      try {
+        await _client.from('faculty_details').upsert({
+          'user_id': user.id,
+          'department': trimmedDept,
+        }, onConflict: 'user_id');
+      } catch (_) {}
+    }
+
     return AppUser.fromMap(data, email: user.email ?? '');
   }
 }

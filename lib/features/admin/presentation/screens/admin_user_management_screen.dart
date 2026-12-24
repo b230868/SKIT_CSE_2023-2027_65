@@ -472,6 +472,73 @@ class _AdminUserManagementScreenState extends State<AdminUserManagementScreen> {
                     }
                   },
                 ),
+                const SizedBox(height: 12),
+                DropdownButtonFormField<String>(
+                  initialValue: (() {
+                    final currentDept =
+                        (user['branch'] ?? user['department'] ?? '')
+                            .toString()
+                            .trim();
+                    const standard = [
+                      'CSE',
+                      'IT',
+                      'ECE',
+                      'EE',
+                      'ME',
+                      'CE',
+                      'AI & DS',
+                      'Other',
+                    ];
+                    return standard.contains(currentDept) ? currentDept : null;
+                  })(),
+                  decoration: const InputDecoration(
+                    labelText: 'Department / Branch',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                  items: const ['CSE', 'IT', 'ECE', 'EE', 'ME', 'CE', 'AI & DS', 'Other']
+                      .map(
+                        (d) => DropdownMenuItem(value: d, child: Text(d)),
+                      )
+                      .toList(),
+                  onChanged: (newDept) async {
+                    if (newDept == null) return;
+                    try {
+                      final client = Supabase.instance.client;
+                      await client
+                          .from('profiles')
+                          .update({'branch': newDept, 'department': newDept})
+                          .eq('id', user['id']);
+                      final normalizedRole = RoleConfig.normalize(
+                        user['role']?.toString(),
+                      );
+                      if (normalizedRole == AppRole.facultyMentor) {
+                        try {
+                          await client.from('faculty_details').upsert({
+                            'user_id': user['id'],
+                            'department': newDept,
+                          }, onConflict: 'user_id');
+                        } catch (_) {}
+                      }
+                      setModalState(() {
+                        user['branch'] = newDept;
+                        user['department'] = newDept;
+                      });
+                      setState(() {});
+                      if (context.mounted) {
+                        showSnack(context, 'Department updated to $newDept');
+                      }
+                    } catch (e) {
+                      if (context.mounted) {
+                        showSnack(
+                          context,
+                          'Could not update department: $e',
+                          error: true,
+                        );
+                      }
+                    }
+                  },
+                ),
                 const SizedBox(height: 20),
                 FilledButton.icon(
                   onPressed: () async {
@@ -651,6 +718,14 @@ class _AdminUserManagementScreenState extends State<AdminUserManagementScreen> {
                         .from('profiles')
                         .update({'branch': branch, 'department': branch})
                         .eq('id', targetId);
+                    if (role == 'faculty_mentor' || role == 'faculty') {
+                      try {
+                        await client.from('faculty_details').upsert({
+                          'user_id': targetId,
+                          'department': branch,
+                        }, onConflict: 'user_id');
+                      } catch (_) {}
+                    }
                   }
                   if (!ctx.mounted) return;
                   Navigator.pop(ctx);
