@@ -1,11 +1,11 @@
 {
-    "name": "prashikshan",
-    "short_name": "prashikshan",
+    "name": "Prashikshan",
+    "short_name": "Prashikshan",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
     "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "description": "Internships and ITR, tracked in one place.",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [
