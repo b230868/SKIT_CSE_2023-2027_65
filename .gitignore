@@ -54,6 +54,9 @@ app.*.map.json
 # Local Supabase CLI metadata
 /supabase/.temp/
 
+# Firebase Hosting cache
+/.firebase/
+
 # Existing project-specific exclusion
 prashikshan/
 

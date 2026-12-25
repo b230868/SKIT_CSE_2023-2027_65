@@ -3,21 +3,41 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 /// Centralized configuration and error mapping for Supabase Authentication.
 class SupabaseConfig {
-  /// Supabase project URL from `.env`.
-  static String get url => dotenv.env['SUPABASE_URL'] ?? '';
+  /// Supabase project URL from `.env` or `--dart-define`.
+  static String get url {
+    if (dotenv.isInitialized) {
+      final value = dotenv.env['SUPABASE_URL'];
+      if (value != null && value.isNotEmpty) return value;
+    }
+    return const String.fromEnvironment('SUPABASE_URL');
+  }
 
-  /// Supabase client publishable / anon key from `.env`.
-  static String get publishableKey =>
-      dotenv.env['SUPABASE_PUBLISHABLE_KEY'] ??
-      dotenv.env['SUPABASE_ANON_KEY'] ??
-      '';
+  /// Supabase client publishable / anon key from `.env` or `--dart-define`.
+  static String get publishableKey {
+    if (dotenv.isInitialized) {
+      final value =
+          dotenv.env['SUPABASE_PUBLISHABLE_KEY'] ??
+          dotenv.env['SUPABASE_ANON_KEY'];
+      if (value != null && value.isNotEmpty) return value;
+    }
+    return const String.fromEnvironment(
+      'SUPABASE_PUBLISHABLE_KEY',
+      defaultValue: String.fromEnvironment('SUPABASE_ANON_KEY'),
+    );
+  }
 
-  /// Optional custom redirect URL from `.env` for email confirmation links.
+  /// Optional custom redirect URL from `.env` or `--dart-define` for email confirmation links.
   /// If unset, Supabase uses the Site URL configured in the Supabase Dashboard.
   static String? get emailRedirectTo {
-    final redirect = dotenv.env['SUPABASE_REDIRECT_URL'];
-    if (redirect != null && redirect.trim().isNotEmpty) {
-      return redirect.trim();
+    if (dotenv.isInitialized) {
+      final redirect = dotenv.env['SUPABASE_REDIRECT_URL'];
+      if (redirect != null && redirect.trim().isNotEmpty) {
+        return redirect.trim();
+      }
+    }
+    const envRedirect = String.fromEnvironment('SUPABASE_REDIRECT_URL');
+    if (envRedirect.trim().isNotEmpty) {
+      return envRedirect.trim();
     }
     return null;
   }
